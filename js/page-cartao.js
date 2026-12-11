@@ -1,0 +1,875 @@
+// js/page-cartao.js
+window.PageCartao = (() => {
+  const {
+    CARTAO_CATEGORIAS,
+    state,
+    saveState,
+    generateId,
+    escapeHtmlAttr,
+    parseBrNumber,
+    parseBrDate,
+    fmtBRL,
+    fmtDate
+  } = window.AppCore;
+
+  let tableMode = 'fatura'; // 'fatura' | 'compras'
+  let ccStagingItems = [];
+  let charts = {
+    projecao: null,
+    categorias: null
+  };
+
+  function init() {
+    AppLayout.init('cartao');
+
+    const now = new Date();
+    const todayIso = now.toISOString().split('T')[0];
+    const currentYm = todayIso.slice(0, 7);
+
+    document.getElementById('ccFilterMonth').value = currentYm;
+    document.getElementById('ccDataCompra').value = todayIso;
+    document.getElementById('ccMesPrimeiraFatura').value = currentYm;
+
+    populateCategoriaSelects();
+    updateInstallmentPreview();
+
+    window.onPageDataUpdated = () => renderAll();
+    renderAll();
+  }
+
+  function populateCategoriaSelects() {
+    const formSel = document.getElementById('ccCategoria');
+    const filterSel = document.getElementById('ccFilterCategoria');
+
+    if (formSel) {
+      formSel.innerHTML = CARTAO_CATEGORIAS
+        .map(cat => `<option value="${escapeHtmlAttr(cat)}">${cat}</option>`)
+        .join('');
+    }
+    if (filterSel) {
+      filterSel.innerHTML = `<option value="ALL">Todas</option>` +
+        CARTAO_CATEGORIAS.map(cat => `<option value="${escapeHtmlAttr(cat)}">${cat}</option>`).join('');
+    }
+  }
+
+  function normalizeCardCategoria(rawCat) {
+    const clean = String(rawCat || '').trim();
+    if (!clean) return 'Outros';
+    const exact = CARTAO_CATEGORIAS.find(c => c.toLowerCase() === clean.toLowerCase());
+    if (exact) return exact;
+
+    const norm = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (norm.includes('supermercad') || norm.includes('mercad') || norm.includes('padaria') || norm.includes('acougue')) return 'Supermercado';
+    if (norm.includes('saude') || norm.includes('farmac') || norm.includes('medic') || norm.includes('clinic') || norm.includes('odonto')) return 'Saúde / Farmácia';
+    if (norm.includes('assinat') || norm.includes('stream') || norm.includes('netflix') || norm.includes('spotify') || norm.includes('internet') || norm.includes('celular')) return 'Assinaturas / Serviços';
+    if (norm.includes('transp') || norm.includes('combust') || norm.includes('posto') || norm.includes('uber') || norm.includes('estacion') || norm.includes('pedag')) return 'Transporte';
+    if (norm.includes('lazer') || norm.includes('restaur') || norm.includes('ifood') || norm.includes('lanche') || norm.includes('cinema') || norm.includes('viag')) return 'Lazer';
+    if (norm.includes('morad') || norm.includes('casa') || norm.includes('energia') || norm.includes('agua') || norm.includes('condom')) return 'Moradia';
+    if (norm.includes('compr') || norm.includes('loja') || norm.includes('vestuar') || norm.includes('amazon') || norm.includes('mercado livre')) return 'Compras';
+    return 'Outros';
+  }
+
+  /* =========================================================================
+     UTILITÁRIOS DE MÊS (YYYY-MM) E PROJEÇÃO DE PARCELAS
+     ========================================================================= */
+
+  function addMonthsToYm(ymStr, monthsToAdd) {
+    const match = String(ymStr || '').match(/^(\d{4})-(\d{2})/);
+    if (!match) return '';
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    const totalMonths = year * 12 + month + monthsToAdd;
+    const outYear = Math.floor(totalMonths / 12);
+    const outMonth = String((totalMonths % 12) + 1).padStart(2, '0');
+    return `${outYear}-${outMonth}`;
+  }
+
+  function formatYmLabel(ymStr) {
+    const match = String(ymStr || '').match(/^(\d{4})-(\d{2})/);
+    if (!match) return ymStr || '';
+    const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const idx = Math.max(0, Math.min(11, Number(match[2]) - 1));
+    return `${meses[idx]}/${match[1]}`;
+  }
+
+  function expandAllInstallments() {
+    const all = [];
+    (state.cartaoCredito || []).forEach(cc => {
+      const total = Number(cc.valorTotal) || 0;
+      const numParcelas = Math.max(1, parseInt(cc.parcelas, 10) || 1);
+      const startYm = String(cc.mesPrimeiraFatura || '').slice(0, 7);
+      if (total <= 0 || !/^\d{4}-\d{2}$/.test(startYm)) return;
+
+      const valorParcela = total / numParcelas;
+
+      for (let i = 0; i < numParcelas; i++) {
+        const ym = addMonthsToYm(startYm, i);
+        if (!ym) continue;
+        all.push({
+          parentId: cc.id,
+          dataCompra: cc.dataCompra || '',
+          cartao: String(cc.cartao || 'Cartão').trim(),
+          categoria: normalizeCardCategoria(cc.categoria),
+          descricao: cc.descricao || 'Compra no Cartão',
+          observacao: cc.observacao || '',
+          ym,
+          parcelaAtual: i + 1,
+          totalParcelas: numParcelas,
+          valorParcela,
+          valorTotalCompra: total
+        });
+      }
+    });
+    return all;
+  }
+
+  function shiftFilterMonth(delta) {
+    const el = document.getElementById('ccFilterMonth');
+    const cur = el.value || new Date().toISOString().slice(0, 7);
+    el.value = addMonthsToYm(cur, delta);
+    renderAll();
+  }
+
+  function setFilterCurrentMonth() {
+    document.getElementById('ccFilterMonth').value = new Date().toISOString().slice(0, 7);
+    renderAll();
+  }
+
+  function selectSpecificMonth(ym) {
+    document.getElementById('ccFilterMonth').value = ym;
+    switchTableMode('fatura');
+    renderAll();
+  }
+
+  function syncDefaultFirstInvoice() {
+    const dt = document.getElementById('ccDataCompra').value;
+    if (dt && dt.length >= 7) {
+      document.getElementById('ccMesPrimeiraFatura').value = dt.slice(0, 7);
+    }
+  }
+
+  function updateInstallmentPreview() {
+    const total = Number(document.getElementById('ccValorTotal').value) || 0;
+    const parc = Math.max(1, parseInt(document.getElementById('ccParcelas').value, 10) || 1);
+    const el = document.getElementById('ccParcelaPreview');
+    if (!el) return;
+
+    if (total <= 0) {
+      el.textContent = parc === 1 ? '1x à vista' : `${parc}x sem valor`;
+      return;
+    }
+    const unit = total / parc;
+    el.textContent = parc === 1 ? `1x de ${fmtBRL(total)}` : `${parc}x de ${fmtBRL(unit)}`;
+  }
+
+  function switchTableMode(mode) {
+    tableMode = mode;
+    const btnFat = document.getElementById('ccSubBtnFatura');
+    const btnCmp = document.getElementById('ccSubBtnCompras');
+    const divFat = document.getElementById('ccSubFatura');
+    const divCmp = document.getElementById('ccSubCompras');
+
+    const isFat = mode === 'fatura';
+    divFat.classList.toggle('hidden', !isFat);
+    divCmp.classList.toggle('hidden', isFat);
+
+    btnFat.className = isFat
+      ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white transition'
+      : 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+    btnCmp.className = !isFat
+      ? 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white transition'
+      : 'px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition';
+
+    renderAll();
+  }
+
+  /* =========================================================================
+     CRUD COMPRAS NO CARTÃO
+     ========================================================================= */
+
+  function handleAddCompra(e) {
+    e.preventDefault();
+    const item = {
+      id: generateId('CC'),
+      dataCompra: document.getElementById('ccDataCompra').value,
+      cartao: document.getElementById('ccCartao').value.trim(),
+      categoria: normalizeCardCategoria(document.getElementById('ccCategoria').value),
+      descricao: document.getElementById('ccDescricao').value.trim(),
+      valorTotal: Number(document.getElementById('ccValorTotal').value) || 0,
+      parcelas: Math.max(1, parseInt(document.getElementById('ccParcelas').value, 10) || 1),
+      mesPrimeiraFatura: document.getElementById('ccMesPrimeiraFatura').value,
+      observacao: document.getElementById('ccObs').value.trim()
+    };
+
+    state.cartaoCredito.push(item);
+
+    document.getElementById('ccDescricao').value = '';
+    document.getElementById('ccValorTotal').value = '';
+    document.getElementById('ccParcelas').value = '1';
+    document.getElementById('ccObs').value = '';
+    updateInstallmentPreview();
+
+    saveState();
+    renderAll();
+    if (window.AppSync) AppSync.syncWithGoogleSheets('merge');
+  }
+
+  function deleteCompra(id) {
+    if (!confirm('Remover esta compra e todas as suas parcelas?')) return;
+    state.deletedIds = Array.from(new Set([...(state.deletedIds || []), String(id)]));
+    state.cartaoCredito = state.cartaoCredito.filter(c => String(c.id) !== String(id));
+    saveState();
+    renderAll();
+    if (window.AppSync) AppSync.syncWithGoogleSheets('merge');
+  }
+
+  /* =========================================================================
+     RENDERIZAÇÃO DE KPIS, PROJEÇÃO, GRÁFICOS E TABELAS
+     ========================================================================= */
+
+  function populateCardOptions() {
+    const sel = document.getElementById('ccFilterCard');
+    if (!sel) return;
+    const prev = sel.value;
+    const cards = new Set();
+
+    (state.cartaoCredito || []).forEach(c => {
+      if (c.cartao) cards.add(String(c.cartao).trim());
+    });
+
+    const sorted = Array.from(cards).sort((a, b) => a.localeCompare(b));
+    sel.innerHTML = `<option value="ALL">Todos os Cartões</option>` +
+      sorted.map(c => `<option value="${escapeHtmlAttr(c)}">${c}</option>`).join('');
+    if (prev && (prev === 'ALL' || cards.has(prev))) sel.value = prev;
+  }
+
+  function renderAll() {
+    populateCardOptions();
+
+    const selYm    = document.getElementById('ccFilterMonth')?.value || new Date().toISOString().slice(0, 7);
+    const nextYm   = addMonthsToYm(selYm, 1);
+    const selCard  = document.getElementById('ccFilterCard')?.value || 'ALL';
+    const selCat   = document.getElementById('ccFilterCategoria')?.value || 'ALL';
+    const searchQ  = (document.getElementById('ccFilterSearch')?.value || '').trim().toLowerCase();
+
+    const allInstallments = expandAllInstallments().filter(inst => {
+      if (selCard !== 'ALL' && inst.cartao !== selCard) return false;
+      if (selCat !== 'ALL' && inst.categoria !== selCat) return false;
+      return true;
+    });
+
+    const currentMonthItems = allInstallments.filter(inst => inst.ym === selYm);
+    const nextMonthItems    = allInstallments.filter(inst => inst.ym === nextYm);
+    const futureItems       = allInstallments.filter(inst => inst.ym >= selYm);
+
+    const totalAtual   = currentMonthItems.reduce((a, b) => a + b.valorParcela, 0);
+    const totalProximo = nextMonthItems.reduce((a, b) => a + b.valorParcela, 0);
+    const totalFuturo  = futureItems.reduce((a, b) => a + b.valorParcela, 0);
+
+    // Maior categoria na fatura selecionada
+    const catTotals = {};
+    currentMonthItems.forEach(inst => {
+      catTotals[inst.categoria] = (catTotals[inst.categoria] || 0) + inst.valorParcela;
+    });
+    const topCatEntry = Object.entries(catTotals).sort((a, b) => b[1] - a[1])[0];
+
+    document.getElementById('ccKpiFaturaAtual').textContent = fmtBRL(totalAtual);
+    document.getElementById('ccKpiFaturaAtualSub').textContent =
+      `${formatYmLabel(selYm)} • ${currentMonthItems.length} item(ns)`;
+
+    document.getElementById('ccKpiProximaFatura').textContent = fmtBRL(totalProximo);
+    document.getElementById('ccKpiProximaFaturaSub').textContent =
+      `${formatYmLabel(nextYm)} • ${nextMonthItems.length} parcela(s)`;
+
+    document.getElementById('ccKpiTotalFuturo').textContent = fmtBRL(totalFuturo);
+    document.getElementById('ccKpiTotalFuturoSub').textContent =
+      `A partir de ${formatYmLabel(selYm)} (${futureItems.length} parcelas)`;
+
+    if (topCatEntry && totalAtual > 0) {
+      const pct = (topCatEntry[1] / totalAtual) * 100;
+      document.getElementById('ccKpiTopCategoria').textContent = topCatEntry[0];
+      document.getElementById('ccKpiTopCategoriaSub').textContent =
+        `${fmtBRL(topCatEntry[1])} (${pct.toFixed(1).replace('.', ',')}%)`;
+    } else {
+      document.getElementById('ccKpiTopCategoria').textContent = '-';
+      document.getElementById('ccKpiTopCategoriaSub').textContent = 'Sem gastos nesta fatura';
+    }
+
+    const next6Months = [0, 1, 2, 3, 4, 5].map(offset => addMonthsToYm(selYm, offset));
+    renderProjectionTable(allInstallments, next6Months, selYm);
+    renderCharts(allInstallments, next6Months, catTotals);
+
+    if (tableMode === 'fatura') {
+      renderFaturaTable(currentMonthItems, searchQ);
+    } else {
+      renderComprasTable(selCard, selCat, searchQ);
+    }
+  }
+
+  function renderProjectionTable(allInstallments, monthsList, activeYm) {
+    const cardsSet = new Set(allInstallments.map(i => i.cartao));
+    const cards = Array.from(cardsSet).sort((a, b) => a.localeCompare(b));
+
+    const headHtml = `
+      <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+        <th class="py-3 px-4">Cartão</th>
+        ${monthsList.map(ym => `
+          <th onclick="PageCartao.selectSpecificMonth('${ym}')"
+            class="py-3 px-4 text-right cursor-pointer hover:bg-blue-50 hover:text-blue-700 transition ${ym === activeYm ? 'bg-blue-50 text-blue-700 font-bold' : ''}">
+            ${formatYmLabel(ym)}
+          </th>
+        `).join('')}
+        <th class="py-3 px-4 text-right">Total 6 Meses</th>
+      </tr>
+    `;
+    document.getElementById('ccProjectionHead').innerHTML = headHtml;
+
+    if (cards.length === 0) {
+      document.getElementById('ccProjectionBody').innerHTML =
+        `<tr><td colspan="${monthsList.length + 2}" class="py-6 text-center text-slate-400">Nenhuma compra lançada no cartão ainda.</td></tr>`;
+      document.getElementById('ccProjectionFoot').innerHTML = '';
+      return;
+    }
+
+    const colTotals = monthsList.map(() => 0);
+
+    const bodyHtml = cards.map(cardName => {
+      let rowSum = 0;
+      const colsHtml = monthsList.map((ym, idx) => {
+        const val = allInstallments
+          .filter(i => i.cartao === cardName && i.ym === ym)
+          .reduce((a, b) => a + b.valorParcela, 0);
+        rowSum += val;
+        colTotals[idx] += val;
+        return `
+          <td onclick="PageCartao.selectSpecificMonth('${ym}')"
+            class="py-2.5 px-4 text-right cursor-pointer hover:bg-slate-50 ${ym === activeYm ? 'bg-blue-50/40 font-semibold text-slate-900' : 'text-slate-700'}">
+            ${val > 0 ? fmtBRL(val) : '<span class="text-slate-300">-</span>'}
+          </td>
+        `;
+      }).join('');
+
+      return `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="py-2.5 px-4 font-bold text-slate-800">${cardName}</td>
+          ${colsHtml}
+          <td class="py-2.5 px-4 text-right font-bold text-slate-900">${fmtBRL(rowSum)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const grandTotal = colTotals.reduce((a, b) => a + b, 0);
+    document.getElementById('ccProjectionBody').innerHTML = bodyHtml;
+    document.getElementById('ccProjectionFoot').innerHTML = `
+      <tr>
+        <td class="py-3 px-4 uppercase text-xs">Total Consolidado</td>
+        ${colTotals.map((t, idx) => `
+          <td class="py-3 px-4 text-right text-rose-700 ${monthsList[idx] === activeYm ? 'bg-blue-100/60' : ''}">
+            ${fmtBRL(t)}
+          </td>
+        `).join('')}
+        <td class="py-3 px-4 text-right text-rose-800">${fmtBRL(grandTotal)}</td>
+      </tr>
+    `;
+  }
+
+  function renderFaturaTable(items, searchQ) {
+    const filtered = items
+      .filter(i => {
+        if (!searchQ) return true;
+        return `${i.descricao} ${i.cartao} ${i.categoria} ${i.observacao}`.toLowerCase().includes(searchQ);
+      })
+      .sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || ''));
+
+    document.getElementById('ccTableBadge').textContent = `${filtered.length} item(ns) na fatura`;
+    const tbody = document.getElementById('ccFaturaTableBody');
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400">Nenhum lançamento nesta fatura para os filtros selecionados.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(item => {
+      const parcBadge = item.totalParcelas > 1
+        ? `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs font-semibold">${item.parcelaAtual}/${item.totalParcelas}</span>`
+        : `<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-xs font-medium">À vista</span>`;
+
+      return `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtDate(item.dataCompra)}</td>
+          <td class="py-2.5 px-4 font-semibold text-slate-800">${item.cartao}</td>
+          <td class="py-2.5 px-4 text-xs text-slate-600">${item.categoria}</td>
+          <td class="py-2.5 px-4">
+            <div class="font-medium text-slate-900">${item.descricao}</div>
+            ${item.observacao ? `<div class="text-[11px] text-slate-400">${item.observacao}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-4 text-center">${parcBadge}</td>
+          <td class="py-2.5 px-4 text-right font-bold text-rose-700">${fmtBRL(item.valorParcela)}</td>
+          <td class="py-2.5 px-4 text-right text-xs text-slate-500">${fmtBRL(item.valorTotalCompra)}</td>
+          <td class="py-2.5 px-4 text-center">
+            <button type="button" onclick="PageCartao.deleteCompra('${item.parentId}')" class="text-rose-600 hover:underline text-xs font-medium">Excluir</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function renderComprasTable(selCard, selCat, searchQ) {
+    const filtered = [...(state.cartaoCredito || [])]
+      .filter(cc => {
+        if (selCard !== 'ALL' && String(cc.cartao || '').trim() !== selCard) return false;
+        if (selCat !== 'ALL' && normalizeCardCategoria(cc.categoria) !== selCat) return false;
+        if (searchQ) {
+          const hay = `${cc.descricao} ${cc.cartao} ${cc.categoria} ${cc.observacao}`.toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || ''));
+
+    document.getElementById('ccTableBadge').textContent = `${filtered.length} compra(s) registrada(s)`;
+    const tbody = document.getElementById('ccComprasTableBody');
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="8" class="py-8 text-center text-slate-400">Nenhuma compra registrada.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(cc => {
+      const parc = Math.max(1, parseInt(cc.parcelas, 10) || 1);
+      const total = Number(cc.valorTotal) || 0;
+      const unit = total / parc;
+      return `
+        <tr class="hover:bg-slate-50 transition">
+          <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtDate(cc.dataCompra)}</td>
+          <td class="py-2.5 px-4 font-semibold text-slate-800">${cc.cartao}</td>
+          <td class="py-2.5 px-4 text-xs text-slate-600">${normalizeCardCategoria(cc.categoria)}</td>
+          <td class="py-2.5 px-4">
+            <div class="font-medium text-slate-900">${cc.descricao}</div>
+            ${cc.observacao ? `<div class="text-[11px] text-slate-400">${cc.observacao}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-4 text-center text-xs font-semibold text-blue-700">${formatYmLabel(cc.mesPrimeiraFatura)}</td>
+          <td class="py-2.5 px-4 text-center text-xs text-slate-600">${parc}x de ${fmtBRL(unit)}</td>
+          <td class="py-2.5 px-4 text-right font-bold text-slate-900">${fmtBRL(total)}</td>
+          <td class="py-2.5 px-4 text-center">
+            <button type="button" onclick="PageCartao.deleteCompra('${cc.id}')" class="text-rose-600 hover:underline text-xs font-medium">Excluir</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function renderCharts(allInstallments, monthsList, catTotals) {
+    if (typeof Chart === 'undefined') return;
+    const palette = ['#2563eb', '#f43f5e', '#f59e0b', '#10b981', '#8b5cf6', '#06b6d4', '#ec4899', '#6366f1'];
+
+    const cards = Array.from(new Set(allInstallments.map(i => i.cartao))).sort();
+
+    if (charts.projecao) charts.projecao.destroy();
+    charts.projecao = new Chart(document.getElementById('chartCcProjecao'), {
+      type: 'bar',
+      data: {
+        labels: monthsList.map(formatYmLabel),
+        datasets: cards.map((cardName, idx) => ({
+          label: cardName,
+          data: monthsList.map(ym =>
+            Number(
+              allInstallments
+                .filter(i => i.cartao === cardName && i.ym === ym)
+                .reduce((a, b) => a + b.valorParcela, 0)
+                .toFixed(2)
+            )
+          ),
+          backgroundColor: palette[idx % palette.length]
+        }))
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { x: { stacked: true }, y: { stacked: true } }
+      }
+    });
+
+    const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
+    if (charts.categorias) charts.categorias.destroy();
+    charts.categorias = new Chart(document.getElementById('chartCcCategorias'), {
+      type: 'doughnut',
+      data: {
+        labels: sortedCats.map(x => x[0]),
+        datasets: [{
+          data: sortedCats.map(x => Number(x[1].toFixed(2))),
+          backgroundColor: palette
+        }]
+      },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } } }
+    });
+  }
+
+  /* =========================================================================
+     IMPORTADOR DE FATURAS (CSV DIRETO + IA GEMINI)
+     ========================================================================= */
+
+  function openImportModal() {
+    document.getElementById('ccGeminiApiKeyInput').value = AppAI.getApiKey();
+    const activeYm = document.getElementById('ccFilterMonth').value || new Date().toISOString().slice(0, 7);
+    document.getElementById('ccImportFirstMonth').value = activeYm;
+
+    const selCard = document.getElementById('ccFilterCard').value;
+    if (selCard && selCard !== 'ALL') {
+      document.getElementById('ccImportCardHint').value = selCard;
+    }
+
+    document.getElementById('ccImportStatusBanner').classList.add('hidden');
+    const modal = document.getElementById('ccImportModal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+
+  function closeImportModal() {
+    const modal = document.getElementById('ccImportModal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+
+  function saveGeminiKey() {
+    const val = document.getElementById('ccGeminiApiKeyInput').value;
+    const saved = AppAI.saveApiKey(val);
+    showImportBanner(saved ? 'Chave API salva neste navegador.' : 'Chave API removida.', saved ? 'success' : 'info');
+  }
+
+  function showImportBanner(msg, type = 'info') {
+    const el = document.getElementById('ccImportStatusBanner');
+    el.classList.remove('hidden', 'bg-blue-50', 'text-blue-800', 'bg-emerald-50', 'text-emerald-800', 'bg-rose-50', 'text-rose-800');
+    if (type === 'success') el.classList.add('bg-emerald-50', 'text-emerald-800');
+    else if (type === 'error') el.classList.add('bg-rose-50', 'text-rose-800');
+    else el.classList.add('bg-blue-50', 'text-blue-800');
+    el.textContent = msg;
+  }
+
+  function parseInstallmentFromDesc(desc) {
+    // Detecta padrões como "03/10", "3/12", "Parcela 2 de 6"
+    const m = String(desc || '').match(/(?:parcela\s*)?(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})\b/i);
+    if (!m) return { current: 1, total: 1, remaining: 1 };
+    const cur = parseInt(m[1], 10);
+    const tot = parseInt(m[2], 10);
+    if (cur >= 1 && tot >= cur && tot <= 48) {
+      return { current: cur, total: tot, remaining: tot - cur + 1 };
+    }
+    return { current: 1, total: 1, remaining: 1 };
+  }
+
+  function isIgnoredBillCredit(desc, amount) {
+    const norm = String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (norm.includes('pagamento recebido') || norm.includes('pagamento de fatura') || norm.includes('pgto fatura')) {
+      return true;
+    }
+    return amount <= 0;
+  }
+
+  function isDuplicateCardEntry(item) {
+    const totalCalculado = Number((item.valorParcela * item.parcelasRestantes).toFixed(2));
+    return (state.cartaoCredito || []).some(existing =>
+      existing.dataCompra === item.dataCompra &&
+      String(existing.cartao || '').toLowerCase() === String(item.cartao || '').toLowerCase() &&
+      existing.mesPrimeiraFatura === item.mesPrimeiraFatura &&
+      Math.abs(Number(existing.valorTotal) - totalCalculado) < 0.05 &&
+      String(existing.descricao || '').toLowerCase().trim() === String(item.descricao || '').toLowerCase().trim()
+    );
+  }
+
+  function handleDirectCsvUpload(event) {
+    if (typeof XLSX === 'undefined') {
+      showImportBanner('Biblioteca de planilhas indisponível. Verifique sua conexão.', 'error');
+      return;
+    }
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const defaultCard = document.getElementById('ccImportCardHint').value.trim() || 'Nubank';
+    const defaultYm   = document.getElementById('ccImportFirstMonth').value || new Date().toISOString().slice(0, 7);
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const extracted = [];
+
+        wb.SheetNames.forEach(sheetName => {
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
+          rows.forEach(r => {
+            const findCol = (terms) => {
+              const k = Object.keys(r).find(key => terms.some(t => key.toLowerCase().includes(t)));
+              return k ? r[k] : '';
+            };
+
+            const dt = parseBrDate(findCol(['date', 'data']));
+            const desc = String(findCol(['title', 'descri', 'estabelecimento', 'lancamento', 'lançamento'])).trim();
+            const val = parseBrNumber(findCol(['amount', 'valor', 'total']));
+            const rawCat = String(findCol(['category', 'categoria'])).trim();
+
+            if (!dt || !desc || isIgnoredBillCredit(desc, val)) return;
+
+            const parcInfo = parseInstallmentFromDesc(desc);
+            extracted.push({
+              dataCompra: dt,
+              cartao: defaultCard,
+              categoria: normalizeCardCategoria(rawCat),
+              descricao: desc,
+              valorParcela: Number(val.toFixed(2)),
+              parcelasRestantes: parcInfo.remaining,
+              mesPrimeiraFatura: defaultYm,
+              observacao: parcInfo.total > 1 ? `Importado na parc. ${parcInfo.current}/${parcInfo.total}` : 'Fatura CSV'
+            });
+          });
+        });
+
+        if (extracted.length === 0) {
+          showImportBanner('Nenhuma compra válida encontrada neste CSV. Tente enviar o PDF ou arquivo pela IA ao lado.', 'error');
+          return;
+        }
+
+        populateStagingTable(extracted, `Leitura direta concluída: ${extracted.length} compra(s) identificada(s).`);
+      } catch (err) {
+        showImportBanner('Erro ao processar CSV/Excel: ' + err.message, 'error');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+    event.target.value = '';
+  }
+
+  async function runAiExtraction() {
+    const apiKey = document.getElementById('ccGeminiApiKeyInput').value.trim() || AppAI.getApiKey();
+    if (!apiKey) {
+      showImportBanner('Informe sua chave API gratuita do Google AI Studio antes de analisar.', 'error');
+      return;
+    }
+    AppAI.saveApiKey(apiKey);
+
+    const fileInput = document.getElementById('ccAiFileInput');
+    const textPrompt = document.getElementById('ccAiTextPrompt').value.trim();
+    const cardHint = document.getElementById('ccImportCardHint').value.trim() || 'Cartão de Crédito';
+    const invoiceYm = document.getElementById('ccImportFirstMonth').value || new Date().toISOString().slice(0, 7);
+    const file = fileInput.files[0];
+
+    if (!file && !textPrompt) {
+      showImportBanner('Envie o PDF/imagem da fatura ou cole os lançamentos para a IA analisar.', 'error');
+      return;
+    }
+
+    const btn = document.getElementById('btnRunCcAiExtract');
+    btn.disabled = true;
+    btn.innerHTML = '<span>⏳</span> A IA está lendo a fatura...';
+    showImportBanner('Extraindo compras, categorias e parcelas da fatura...', 'info');
+
+    try {
+      const systemInstruction = `Você é um especialista em leitura de faturas de cartão de crédito no Brasil (Nubank, Itaú, Inter, XP, Banco do Brasil).
+Analise a fatura fornecida e extraia TODAS as compras e cobranças do período.
+
+Regras obrigatórias:
+1. Ignore linhas de "Pagamento recebido", "Pagamento efetuado", "Saldo anterior" ou créditos de pagamento da fatura anterior.
+2. Converta todas as datas de compra para o formato ISO YYYY-MM-DD.
+3. Para "categoria", use EXCLUSIVAMENTE uma destas opções exatas:
+   "Supermercado", "Compras", "Lazer", "Transporte", "Moradia", "Saúde / Farmácia", "Assinaturas / Serviços", "Outros".
+4. Parcelamentos:
+   - Se a compra for à vista, retorne "parcelaAtual": 1 e "totalParcelas": 1.
+   - Se a descrição indicar parcela (ex: "LOJA XYZ 03/10" ou "Parcela 3 de 10"), retorne "parcelaAtual": 3 e "totalParcelas": 10, e em "valorParcela" coloque o valor DESTA parcela cobrada na fatura.
+5. Em "cartao", identifique o emissor do cartão (ou use "${cardHint}").
+6. Retorne EXCLUSIVAMENTE um JSON válido com esta estrutura exata:
+{
+  "compras": [
+    {
+      "dataCompra": "YYYY-MM-DD",
+      "cartao": "${cardHint}",
+      "categoria": "Supermercado",
+      "descricao": "Supermercado Angeloni",
+      "valorParcela": 185.40,
+      "parcelaAtual": 1,
+      "totalParcelas": 1
+    }
+  ]
+}`;
+
+      const parts = [{ text: systemInstruction }];
+      if (textPrompt) parts.push({ text: `Texto da fatura informado:\n${textPrompt}` });
+      if (file) {
+        const filePart = await AppAI.buildFilePart(file);
+        if (filePart) parts.push(filePart);
+      }
+
+      const parsed = await AppAI.callGeminiJson(apiKey, parts, (msg) => showImportBanner(msg, 'info'));
+
+      const extracted = [];
+      (parsed.compras || []).forEach(c => {
+        const dt = parseBrDate(c.dataCompra);
+        const valParc = Number(c.valorParcela) || 0;
+        const desc = String(c.descricao || '').trim();
+        if (!dt || !desc || isIgnoredBillCredit(desc, valParc)) return;
+
+        const cur = Math.max(1, parseInt(c.parcelaAtual, 10) || 1);
+        const tot = Math.max(cur, parseInt(c.totalParcelas, 10) || 1);
+        const remaining = tot - cur + 1;
+
+        extracted.push({
+          dataCompra: dt,
+          cartao: String(c.cartao || cardHint).trim(),
+          categoria: normalizeCardCategoria(c.categoria),
+          descricao: desc,
+          valorParcela: Number(valParc.toFixed(2)),
+          parcelasRestantes: remaining,
+          mesPrimeiraFatura: invoiceYm,
+          observacao: tot > 1 ? `Importado na parc. ${cur}/${tot}` : 'Fatura via IA'
+        });
+      });
+
+      if (extracted.length === 0) {
+        showImportBanner('A IA leu o documento, mas não encontrou compras válidas.', 'error');
+        return;
+      }
+
+      fileInput.value = '';
+      populateStagingTable(extracted, `IA extraiu ${extracted.length} compra(s) da fatura. Revise os campos abaixo antes de confirmar.`);
+    } catch (err) {
+      showImportBanner('Falha ao consultar a IA: ' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = '<span>✨</span> Extrair Compras e Parcelas da Fatura com IA';
+    }
+  }
+
+  function populateStagingTable(items, bannerMsg) {
+    ccStagingItems = items.map((item, idx) => {
+      const isDup = isDuplicateCardEntry(item);
+      return { ...item, _idx: idx, isDuplicate: isDup, selected: !isDup };
+    });
+
+    const novos = ccStagingItems.filter(i => !i.isDuplicate).length;
+    const dups  = ccStagingItems.filter(i => i.isDuplicate).length;
+
+    showImportBanner(bannerMsg, 'success');
+    document.getElementById('ccStagingSummaryText').textContent =
+      `${novos} nova(s) marcada(s) • ${dups} já existente(s) desmarcado(s) automaticamente.`;
+    document.getElementById('ccStagingContainer').classList.remove('hidden');
+
+    renderStagingRows();
+  }
+
+  function updateStagingField(idx, field, value) {
+    if (ccStagingItems[idx]) {
+      ccStagingItems[idx][field] = value;
+    }
+  }
+
+  function renderStagingRows() {
+    const tbody = document.getElementById('ccStagingTableBody');
+    tbody.innerHTML = ccStagingItems.map((item, idx) => {
+      const catOptions = CARTAO_CATEGORIAS
+        .map(cat => `<option value="${escapeHtmlAttr(cat)}" ${cat === item.categoria ? 'selected' : ''}>${cat}</option>`)
+        .join('');
+
+      return `
+        <tr class="${item.isDuplicate ? 'bg-amber-50/40 text-slate-400' : 'hover:bg-slate-50'}">
+          <td class="py-2 px-3 text-center">
+            <input type="checkbox" ${item.selected ? 'checked' : ''} onchange="PageCartao.updateStagingField(${idx}, 'selected', this.checked)" class="rounded border-slate-300 text-indigo-600" />
+          </td>
+          <td class="py-2 px-3 whitespace-nowrap">${fmtDate(item.dataCompra)}</td>
+          <td class="py-2 px-3">
+            <input type="text" value="${escapeHtmlAttr(item.cartao)}" onchange="PageCartao.updateStagingField(${idx}, 'cartao', this.value)"
+              class="w-24 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-800" />
+          </td>
+          <td class="py-2 px-3">
+            <select onchange="PageCartao.updateStagingField(${idx}, 'categoria', this.value)"
+              class="w-40 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-slate-800">
+              ${catOptions}
+            </select>
+          </td>
+          <td class="py-2 px-3">
+            <input type="text" value="${escapeHtmlAttr(item.descricao)}" oninput="PageCartao.updateStagingField(${idx}, 'descricao', this.value)"
+              class="w-full min-w-[170px] rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-medium text-slate-800" />
+          </td>
+          <td class="py-2 px-3 text-right">
+            <input type="number" step="0.01" value="${Number(item.valorParcela).toFixed(2)}"
+              onchange="PageCartao.updateStagingField(${idx}, 'valorParcela', Number(this.value) || 0)"
+              class="w-24 text-right rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-bold text-rose-700" />
+          </td>
+          <td class="py-2 px-3 text-center">
+            <input type="number" step="1" min="1" max="48" value="${item.parcelasRestantes}"
+              onchange="PageCartao.updateStagingField(${idx}, 'parcelasRestantes', Math.max(1, parseInt(this.value, 10) || 1))"
+              class="w-16 text-center rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs font-semibold text-slate-800" />
+          </td>
+          <td class="py-2 px-3 text-center">
+            <input type="month" value="${item.mesPrimeiraFatura}"
+              onchange="PageCartao.updateStagingField(${idx}, 'mesPrimeiraFatura', this.value)"
+              class="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-xs text-slate-800" />
+          </td>
+          <td class="py-2 px-3">
+            ${item.isDuplicate
+              ? '<span class="text-amber-700 font-medium">Já existe</span>'
+              : '<span class="text-emerald-700 font-semibold">Novo</span>'}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function toggleAllStaging(checked) {
+    ccStagingItems.forEach(i => { i.selected = checked; });
+    renderStagingRows();
+  }
+
+  function confirmStagingImport() {
+    const selected = ccStagingItems.filter(i => i.selected);
+    if (selected.length === 0) {
+      alert('Marque pelo menos uma compra para importar.');
+      return;
+    }
+
+    selected.forEach(item => {
+      const parcRestantes = Math.max(1, parseInt(item.parcelasRestantes, 10) || 1);
+      const valParcela = Number(item.valorParcela) || 0;
+      const valorTotal = Number((valParcela * parcRestantes).toFixed(2));
+
+      state.cartaoCredito.push({
+        id: generateId('CC'),
+        dataCompra: item.dataCompra,
+        cartao: String(item.cartao || 'Cartão').trim(),
+        categoria: normalizeCardCategoria(item.categoria),
+        descricao: String(item.descricao || '').trim() || 'Compra no Cartão',
+        valorTotal,
+        parcelas: parcRestantes,
+        mesPrimeiraFatura: item.mesPrimeiraFatura,
+        observacao: item.observacao || ''
+      });
+    });
+
+    ccStagingItems = [];
+    document.getElementById('ccStagingContainer').classList.add('hidden');
+    closeImportModal();
+
+    saveState();
+    renderAll();
+    if (window.AppSync) AppSync.syncWithGoogleSheets('merge');
+    alert(`${selected.length} compra(s) lançada(s) no Cartão de Crédito com sucesso!`);
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+
+  return {
+    shiftFilterMonth,
+    setFilterCurrentMonth,
+    selectSpecificMonth,
+    syncDefaultFirstInvoice,
+    updateInstallmentPreview,
+    switchTableMode,
+    handleAddCompra,
+    deleteCompra,
+    renderAll,
+    openImportModal,
+    closeImportModal,
+    saveGeminiKey,
+    handleDirectCsvUpload,
+    runAiExtraction,
+    updateStagingField,
+    toggleAllStaging,
+    confirmStagingImport
+  };
+})();
