@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Renda Fixa — Gestão Patrimonial</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Cabeçalho e Menu Principal injetados pelo js/layout.js -->
+  <div id="app-header"></div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- ALERTA DE TÍTULOS VENCIDOS AGUARDANDO IMPOSTOS E VALOR LÍQUIDO -->
+    <div id="rfVencidosAlertBanner" class="hidden bg-amber-50 border-2 border-amber-400 rounded-xl p-4 shadow-sm space-y-3">
+      <div class="flex items-start gap-3">
+        <span class="text-2xl leading-none">⚠️</span>
+        <div>
+          <h3 class="text-sm font-bold text-amber-950">Investimento(s) Vencido(s) — Informe os Impostos e o Valor Líquido Resgatado</h3>
+          <p class="text-xs text-amber-800 mt-0.5">
+            Os títulos abaixo atingiram a data de vencimento. Preencha manualmente os impostos cobrados (IR/IOF) e o valor líquido creditado, ou envie o extrato para a IA localizar automaticamente.
+          </p>
+        </div>
+      </div>
+      <div id="rfVencidosAlertList" class="space-y-2"></div>
+    </div>
+
+    <!-- Barra de Filtros e Importador IA -->
+    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3">
+      <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-600">🏦 Carteira Renda Fixa:</span>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterObjetivo" class="text-xs font-medium text-slate-500">Objetivo:</label>
+            <select id="rfFilterObjetivo" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="GERAL">🏦 Carteira Geral</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterTipo" class="text-xs font-medium text-slate-500">Tipo de Ativo:</label>
+            <select id="rfFilterTipo" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="TESOURO_DIRETO">🏛️ Tesouro Direto (Todos)</option>
+              <option value="Tesouro IPCA+">Tesouro IPCA+</option>
+              <option value="Tesouro Selic">Tesouro Selic</option>
+              <option value="Tesouro Prefixado">Tesouro Prefixado</option>
+              <option value="CDB">CDB</option>
+              <option value="LCI">LCI</option>
+              <option value="LCA">LCA</option>
+              <option value="Debênture Incentivada">Debênture Incentivada</option>
+              <option value="CRI / CRA">CRI / CRA</option>
+              <option value="Outro">Outro</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterStatus" class="text-xs font-medium text-slate-500">Status:</label>
+            <select id="rfFilterStatus" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="VENCIDO_PENDENTE">⚠️ Vencidos (Pendentes)</option>
+              <option value="ATIVO">Ativos (A vencer)</option>
+              <option value="RESGATADO">✅ Vencidos / Resgatados</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterInstituicao" class="text-xs font-medium text-slate-500">Instituição:</label>
+            <select id="rfFilterInstituicao" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todas</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterIndexador" class="text-xs font-medium text-slate-500">Indexador:</label>
+            <select id="rfFilterIndexador" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="IPCA">IPCA+</option>
+              <option value="CDI">CDI</option>
+              <option value="SELIC">Selic</option>
+              <option value="PRE">Prefixado</option>
+            </select>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterLiquidez" class="text-xs font-medium text-slate-500">Liquidez:</label>
+            <select id="rfFilterLiquidez" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todas</option>
+              <option value="SIM">Liquidez Diária</option>
+              <option value="NAO">No Vencimento</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <a href="objetivos.html"
+            class="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition">
+            🎯 Ir para Objetivos &rarr;
+          </a>
+          <button type="button" onclick="PageRF.openImportModal()"
+            class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+            <span>🤖</span> Importar Extrato / Posição RF (IA)
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 2: Filtro por Período (Data de Aplicação ou Vencimento) -->
+      <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold text-slate-600">📅 Período:</span>
+
+          <select id="rfFilterDateBasis" onchange="PageRF.renderAll()"
+            title="Escolha se o intervalo de datas filtra pela Data de Aplicação ou Data de Vencimento"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-slate-50 font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="APLICACAO">Data de Aplicação</option>
+            <option value="VENCIMENTO">Data de Vencimento</option>
+          </select>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterDateStart" class="text-xs text-slate-500">De:</label>
+            <input type="date" id="rfFilterDateStart" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <label for="rfFilterDateEnd" class="text-xs text-slate-500">Até:</label>
+            <input type="date" id="rfFilterDateEnd" onchange="PageRF.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="PageRF.setDatePreset('ytd')"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">
+              Este Ano
+            </button>
+            <button type="button" onclick="PageRF.setDatePreset('12m')"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">
+              Últimos 12m
+            </button>
+            <button type="button" onclick="PageRF.setDatePreset('next12m')"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">
+              Venc. 12m
+            </button>
+          </div>
+        </div>
+
+        <button type="button" onclick="PageRF.clearFilters()"
+          class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+          🧹 Limpar Filtros
+        </button>
+      </div>
+    </div>
+
+    <!-- KPIs de Renda Fixa -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Saldo Atual Bruto</p>
+        <p id="rfKpiBruto" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+        <p id="rfKpiCount" class="text-xs text-slate-500 mt-1">0 título(s)</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Saldo / Resgate Líquido</p>
+        <p id="rfKpiLiquido" class="text-2xl font-bold text-emerald-600 mt-1">R$ 0,00</p>
+        <p id="rfKpiImpostos" class="text-xs text-slate-500 mt-1">Impostos inf.: R$ 0,00</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Valor Aplicado</p>
+        <p id="rfKpiAplicado" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+        <p class="text-xs text-slate-500 mt-1">Principal investido</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Rendimento Líquido</p>
+        <p id="rfKpiLucroLiquido" class="text-2xl font-bold text-emerald-600 mt-1">R$ 0,00</p>
+        <p id="rfKpiLucroLiquidoPct" class="text-xs font-semibold text-emerald-600 mt-1">+0,00%</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Liquidez Diária (Ativos)</p>
+        <p id="rfKpiLiquidez" class="text-2xl font-bold text-blue-600 mt-1">R$ 0,00</p>
+        <p id="rfKpiLiquidezPct" class="text-xs text-slate-500 mt-1">0,0% da carteira RF</p>
+      </div>
+    </div>
+
+    <!-- Gráficos de Alocação e Vencimentos -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Alocação por Indexador (%)</h3>
+        <div class="h-64 flex items-center justify-center">
+          <canvas id="chartRfIndexador"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Alocação por Tipo de Título (%)</h3>
+        <div class="h-64 flex items-center justify-center">
+          <canvas id="chartRfTipo"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Cronograma de Vencimentos (R$)</h3>
+        <div class="h-64">
+          <canvas id="chartRfVencimentos"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Formulário de Novo Aporte em Renda Fixa -->
+    <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Registrar Aplicação em Renda Fixa</h2>
+          <p class="text-xs text-slate-500">Vincule diretamente a um objetivo cadastrado em <a href="objetivos.html" class="text-blue-600 font-semibold hover:underline">Objetivos</a> ou deixe na Carteira Geral.</p>
+        </div>
+        <button type="button" onclick="PageRF.openImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+          🤖 Ou importe do extrato / posição via IA &rarr;
+        </button>
+      </div>
+
+      <form id="formRendaFixa" onsubmit="PageRF.handleAddTitulo(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Data Aplicação</label>
+          <input type="date" id="rfDataAplicacao" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Objetivo / Destino</label>
+          <select id="rfObjetivoSelect"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="GERAL">🏦 Carteira Geral (Sem objetivo)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Vencimento</label>
+          <input type="date" id="rfVencimento" onchange="PageRF.onFormVencimentoChange()"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Corretora / Banco</label>
+          <input type="text" id="rfInstituicao" list="rfInstList" placeholder="Ex: XP Investimentos" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <datalist id="rfInstList">
+            <option value="XP Investimentos"></option>
+            <option value="Nubank"></option>
+            <option value="Itaú"></option>
+            <option value="Banco do Brasil"></option>
+            <option value="BTG Pactual"></option>
+            <option value="Inter"></option>
+          </datalist>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Tipo de Título</label>
+          <select id="rfTipoTitulo" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="Tesouro IPCA+">Tesouro IPCA+</option>
+            <option value="Tesouro Selic">Tesouro Selic</option>
+            <option value="Tesouro Prefixado">Tesouro Prefixado</option>
+            <option value="CDB">CDB</option>
+            <option value="LCI">LCI (Isento IR)</option>
+            <option value="LCA">LCA (Isento IR)</option>
+            <option value="Debênture Incentivada">Debênture Incentivada (Isento IR)</option>
+            <option value="CRI / CRA">CRI / CRA (Isento IR)</option>
+            <option value="Outro">Outro</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Emissor / Nome</label>
+          <input type="text" id="rfEmissor" placeholder="Ex: Tesouro 2035, Banco XYZ" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Indexador</label>
+          <select id="rfIndexador" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="IPCA">IPCA+</option>
+            <option value="CDI">CDI</option>
+            <option value="SELIC">Selic</option>
+            <option value="PRE">Prefixado</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Taxa Contratada</label>
+          <input type="text" id="rfTaxa" placeholder="Ex: IPCA + 6,85%" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Liquidez Diária?</label>
+          <select id="rfLiquidez"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="NAO">Não (No vencimento)</option>
+            <option value="SIM">Sim (Resgate D+0/D+1)</option>
+          </select>
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Valor Aplicado (R$)</label>
+          <input type="number" id="rfValorAplicado" step="0.01" min="0.01" oninput="PageRF.syncFormValues('aplicado')" placeholder="5000,00" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Saldo Bruto / Resgate (R$)</label>
+          <input type="number" id="rfValorBruto" step="0.01" min="0.01" oninput="PageRF.syncFormValues('bruto')" placeholder="5350,00" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Impostos IR/IOF (R$ - Opcional)</label>
+          <input type="number" id="rfImpostos" step="0.01" min="0" value="0" oninput="PageRF.syncFormValues('impostos')" placeholder="0,00"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Valor Líquido (R$)</label>
+          <input type="number" id="rfValorLiquido" step="0.01" min="0" oninput="PageRF.syncFormValues('liquido')" placeholder="5350,00"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-4">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Observação (Opcional)</label>
+          <input type="text" id="rfObs" placeholder="Ex: Reserva de emergência, aporte mensal..."
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-2 flex items-center pb-2">
+          <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+            <input type="checkbox" id="rfResgateLiquidado" class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+            <span>Título já vencido / resgatado</span>
+          </label>
+        </div>
+
+        <div class="lg:col-span-2">
+          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+            + Cadastrar Título
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tabela de Títulos de Renda Fixa -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Títulos em Carteira (Renda Fixa)</h2>
+          <p class="text-xs text-slate-500">Vincule ou transfira qualquer título entre a Carteira Geral e seus Objetivos diretamente na tabela.</p>
+        </div>
+        <span id="rfTableCountBadge" class="text-xs font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-700">0 títulos</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 px-4">Título / Status</th>
+              <th class="py-3 px-4">Objetivo / Destino</th>
+              <th class="py-3 px-4">Instituição</th>
+              <th class="py-3 px-4">Taxa / Liquidez</th>
+              <th class="py-3 px-4">Aplicação / Venc.</th>
+              <th class="py-3 px-4 text-right">Aplicado</th>
+              <th class="py-3 px-4 text-right">Saldo Bruto</th>
+              <th class="py-3 px-4 text-right">Impostos (IR/IOF)</th>
+              <th class="py-3 px-4 text-right">Valor Líquido</th>
+              <th class="py-3 px-4 text-center">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="rfTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODAL: REGISTRAR RESGATE / IMPOSTOS DE INVESTIMENTO VENCIDO
+       ========================================================================= -->
+  <div id="rfRedemptionModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-5">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-3">
+        <div>
+          <span class="text-[11px] font-bold uppercase tracking-wide px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">Vencimento / Resgate</span>
+          <h3 id="redTitleHeader" class="text-base font-bold text-slate-900 mt-1.5">Registrar Impostos e Líquido</h3>
+          <p id="redTitleSub" class="text-xs text-slate-500 mt-0.5">Informe os valores conforme o extrato da corretora.</p>
+        </div>
+        <button type="button" onclick="PageRF.closeRedemptionModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <input type="hidden" id="redTitleId" />
+
+      <div class="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs">
+        <div>
+          <span class="text-slate-500 block">Valor Aplicado:</span>
+          <span id="redValorAplicado" class="font-bold text-slate-900 text-sm">R$ 0,00</span>
+        </div>
+        <div>
+          <span class="text-slate-500 block">Lucro Líquido Realizado:</span>
+          <span id="redResumoLucro" class="font-bold text-emerald-700 text-sm">R$ 0,00 (0,00%)</span>
+        </div>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">1. Valor Bruto no Vencimento / Resgate (R$)</label>
+          <input type="number" id="redValorBruto" step="0.01" min="0" oninput="PageRF.syncRedemptionCalc('bruto')"
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">2. Impostos Incidentes — IR + IOF (R$)</label>
+            <input type="number" id="redImpostos" step="0.01" min="0" oninput="PageRF.syncRedemptionCalc('impostos')"
+              class="w-full rounded-lg border border-rose-300 bg-rose-50/40 px-3 py-2 text-sm font-bold text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">3. Valor Líquido Resgatado (R$)</label>
+            <input type="number" id="redValorLiquido" step="0.01" min="0" oninput="PageRF.syncRedemptionCalc('liquido')"
+              class="w-full rounded-lg border border-emerald-300 bg-emerald-50/40 px-3 py-2 text-sm font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-500">
+          Dica: Digite os <strong>Impostos</strong> para calcular o Líquido, ou digite direto o <strong>Valor Líquido Resgatado</strong> para calcular os impostos automaticamente.
+        </p>
+      </div>
+
+      <div class="pt-2 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <button type="button" onclick="PageRF.openAiForCurrentRedemption()"
+          class="w-full sm:w-auto px-3 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+          <span>🤖</span> Procurar no Extrato com IA
+        </button>
+
+        <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
+          <button type="button" onclick="PageRF.closeRedemptionModal()"
+            class="px-3 py-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 text-xs font-semibold">
+            Cancelar
+          </button>
+          <button type="button" onclick="PageRF.saveRedemptionModal()"
+            class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">
+            ✅ Confirmar Resgate
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       MODAL: IMPORTADOR / EXTRATOR DE EXTRATO RENDA FIXA (IA GEMINI)
+       ========================================================================= -->
+  <div id="rfImportModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>🤖</span> Ler Extrato / Posição de Renda Fixa com IA (Gemini)
+          </h3>
+          <p class="text-xs text-slate-500 mt-1">
+            Envie o PDF/imagem do extrato da corretora, nota de resgate ou posição consolidada. A IA identifica valores aplicados, brutos, impostos (IR/IOF) e valor líquido resgatado.
+          </p>
+        </div>
+        <button type="button" onclick="PageRF.closeImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <!-- Banner quando aberto a partir de um título vencido específico -->
+      <div id="rfTargetUpdateBanner" class="hidden bg-amber-50 border border-amber-300 rounded-xl p-3 flex items-center justify-between gap-3">
+        <div class="text-xs text-amber-900">
+          🎯 <strong>Modo Baixa de Título Vencido:</strong> Buscando impostos e resgate líquido para <span id="rfTargetUpdateName" class="font-bold underline"></span>.
+        </div>
+        <button type="button" onclick="PageRF.clearTargetTitle()" class="text-xs text-amber-800 hover:underline font-semibold whitespace-nowrap">
+          Importar como novos títulos
+        </button>
+      </div>
+
+      <div class="border border-indigo-200 rounded-xl p-4 bg-indigo-50/40 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Chave API do Google AI Studio</label>
+            <div class="flex gap-1.5">
+              <input type="password" id="rfGeminiApiKeyInput" placeholder="Cole sua chave AIzaSy..."
+                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" onclick="PageRF.saveGeminiKey()"
+                class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium whitespace-nowrap">Salvar</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Instituição Padrão (Opcional)</label>
+            <input type="text" id="rfImportInstHint" list="rfInstList" placeholder="Ex: XP Investimentos"
+              class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Arquivo (PDF Extrato / Nota de Resgate, Excel ou Print)</label>
+            <input type="file" id="rfAiFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.txt"
+              class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Ou cole as linhas do extrato / resgate aqui</label>
+            <textarea id="rfAiTextPrompt" rows="2" placeholder="Ex: Resgate CDB Banco XYZ | Bruto: R$ 5.420,00 | IR: R$ 63,00 | Líquido: R$ 5.357,00..."
+              class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+          </div>
+        </div>
+
+        <button type="button" id="btnRunRfAiExtract" onclick="PageRF.runAiExtraction()"
+          class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+          <span>✨</span> Analisar Extrato (Títulos, Impostos e Resgates) com IA
+        </button>
+      </div>
+
+      <div id="rfImportStatusBanner" class="hidden rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+
+      <!-- Tabela de Conferência -->
+      <div id="rfStagingContainer" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold text-slate-800">Itens Encontrados no Extrato</h4>
+            <p id="rfStagingSummaryText" class="text-xs text-slate-500">0 itens encontrados.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="PageRF.toggleAllStaging(true)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Marcar Todos</button>
+            <button type="button" onclick="PageRF.toggleAllStaging(false)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Desmarcar Todos</button>
+            <button type="button" id="btnConfirmRfStaging" onclick="PageRF.confirmStagingImport()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">✅ Confirmar e Salvar</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-80">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th class="py-2.5 px-3 text-center">Usar</th>
+                <th class="py-2.5 px-3">Título / Emissor</th>
+                <th class="py-2.5 px-3">Instituição</th>
+                <th class="py-2.5 px-3">Aplic. / Venc.</th>
+                <th class="py-2.5 px-3 text-right">Aplicado (R$)</th>
+                <th class="py-2.5 px-3 text-right">Bruto (R$)</th>
+                <th class="py-2.5 px-3 text-right">Impostos (R$)</th>
+                <th class="py-2.5 px-3 text-right">Líquido (R$)</th>
+                <th class="py-2.5 px-3">Status / Destino</th>
+              </tr>
+            </thead>
+            <tbody id="rfStagingTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts Compartilhados + Motor RF + Controlador Renda Fixa -->
+  <script src="js/core.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/quotes.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/engines/calc-rf.js"></script>
+  <script src="js/engines/calc-objetivos.js"></script>
+  <script src="js/page-rf.js"></script>
+</body>
+</html>

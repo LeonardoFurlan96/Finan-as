@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Investimentos em Dólar (USD) — Gestão Patrimonial</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Cabeçalho e Menu Principal injetados pelo js/layout.js -->
+  <div id="app-header"></div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Barra Superior da Página Dólar (Sub-abas + Câmbio Spot + Botão Importador) -->
+    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="sub-btn-posicoes" onclick="PageDolar.switchSubTab('posicoes')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white transition">
+          📊 Posição &amp; Gráficos
+        </button>
+        <button type="button" id="sub-btn-operacoes" onclick="PageDolar.switchSubTab('operacoes')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          🔄 Operações &amp; Renda Fixa USD
+        </button>
+        <button type="button" id="sub-btn-proventos" onclick="PageDolar.switchSubTab('proventos')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          💰 Dividendos &amp; Rendimentos
+        </button>
+        <button type="button" id="sub-btn-conversoes" onclick="PageDolar.switchSubTab('conversoes')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          💱 Conversões BRL &rarr; USD
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+          <span class="text-xs font-semibold text-emerald-900">💵 USD/BRL:</span>
+          <span class="text-xs text-emerald-700 font-medium">R$</span>
+          <input type="number" id="usdBrlSpotInput" step="0.01" min="0.10"
+            onchange="PageDolar.updateSpotUsdBrl(this.value)"
+            title="Cotação atual do Dólar (sincronizada via Google Finance ou editável manualmente)"
+            class="w-16 text-right rounded border border-emerald-300 bg-white px-1.5 py-0.5 text-xs font-bold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <button type="button" id="btnRefreshUsdQuotes" onclick="PageDolar.refreshQuotes()"
+            title="Buscar cotação atual do Dólar (USD/BRL) e ativos USD agora"
+            class="ml-1 px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition">
+            🔄 Atualizar
+          </button>
+        </div>
+
+        <a href="objetivos.html"
+          class="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition">
+          🎯 Ir para Objetivos &rarr;
+        </a>
+        <button type="button" onclick="PageDolar.openSmartImportModal()"
+          class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <span>🤖</span> Importar Extrato USD / Câmbio (IA)
+        </button>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+         SUB-ABA 1: POSIÇÃO CONSOLIDADA USD, GRÁFICOS & PROVENTOS ANUAIS
+         ===================================================================== -->
+    <section id="sub-posicoes" class="space-y-6">
+      <!-- Filtro de Período, Classe e Objetivo -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-600">🇺🇸 Análise Carteira USD:</span>
+          <div class="flex items-center gap-1.5">
+            <label for="usdDashFilterObjetivo" class="text-xs font-medium text-slate-500">Objetivo:</label>
+            <select id="usdDashFilterObjetivo" onchange="PageDolar.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="GERAL">🏦 Carteira Geral</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <label for="usdDashFilterClasse" class="text-xs font-medium text-slate-500">Tipo / Classe:</label>
+            <select id="usdDashFilterClasse" onchange="PageDolar.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos os Tipos</option>
+              <option value="ACAO">📈 Ações (Stocks)</option>
+              <option value="ETF">🧺 ETFs</option>
+              <option value="REIT">🏢 REITs</option>
+              <option value="RENDA_FIXA_USD">🏦 Renda Fixa USD</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1.5">
+            <label for="usdDashDateStart" class="text-xs text-slate-500">De:</label>
+            <input type="date" id="usdDashDateStart" onchange="PageDolar.renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="flex items-center gap-1.5">
+            <label for="usdDashDateEnd" class="text-xs text-slate-500">Até:</label>
+            <input type="date" id="usdDashDateEnd" onchange="PageDolar.renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="PageDolar.setDashDatePreset('ytd')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">Este Ano</button>
+            <button type="button" onclick="PageDolar.setDashDatePreset('12m')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">12 Meses</button>
+            <button type="button" onclick="PageDolar.setDashDatePreset('all')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">Tudo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPIs Principais (Dólar + Reais + Câmbio Efetivo) -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Patrimônio em Dólar</p>
+          <p id="usdKpiPatrimonio" class="text-2xl font-bold text-slate-900 mt-1">$0.00</p>
+          <p id="usdKpiPatrimonioBrl" class="text-xs font-semibold text-blue-700 mt-0.5">≈ R$ 0,00</p>
+          <p id="usdKpiAtivosCount" class="text-[11px] text-slate-500 mt-0.5">0 ativo(s) em custódia</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Custo Investido (Ativos)</p>
+          <p id="usdKpiCusto" class="text-2xl font-bold text-slate-900 mt-1">$0.00</p>
+          <p id="usdKpiCustoBrl" class="text-xs text-slate-600 mt-0.5">≈ R$ 0,00 (cotação atual)</p>
+          <p class="text-[11px] text-slate-400 mt-0.5">Base Preço Médio USD</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Valorização &amp; Ganho Real</p>
+          <p id="usdKpiValorizacao" class="text-2xl font-bold text-slate-900 mt-1">$0.00</p>
+          <p id="usdKpiValorizacaoPct" class="text-xs font-semibold mt-0.5">+0,00%</p>
+          <p id="usdKpiResultadoRealBrl" class="text-[11px] text-slate-500 mt-0.5">Ganho real BRL: R$ 0,00</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Dividendos &amp; Juros USD</p>
+          <p id="usdKpiProventos" class="text-2xl font-bold text-emerald-600 mt-1">$0.00</p>
+          <p id="usdKpiProventosBrl" class="text-xs text-emerald-700 mt-0.5">≈ R$ 0,00 líquidos</p>
+          <p id="usdKpiYoC" class="text-[11px] text-slate-500 mt-0.5">Yield on Cost: 0,00%</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Câmbio Médio (VET) &amp; Caixa</p>
+          <p id="usdKpiCambioMedio" class="text-2xl font-bold text-indigo-600 mt-1">R$ 0,00</p>
+          <p id="usdKpiCaixaUsd" class="text-xs font-semibold text-slate-700 mt-0.5">Caixa livre: $0.00</p>
+          <p id="usdKpiRemessasResumo" class="text-[11px] text-slate-500 mt-0.5">Gasto: R$ 0,00 &rarr; $0.00</p>
+        </div>
+      </div>
+
+      <!-- Gráficos (2x2: Classe, Ativo, Custo vs Saldo, Proventos Mensais) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Alocação por Tipo de Investimento (%)</h2>
+          <div class="h-64 flex items-center justify-center">
+            <canvas id="chartUsdClasses"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Alocação por Ativo / Título (%)</h2>
+          <div class="h-64 flex items-center justify-center">
+            <canvas id="chartUsdAlocacao"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Custo Investido vs. Saldo Atual (US$)</h2>
+          <div class="h-64">
+            <canvas id="chartUsdCustoSaldo"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Evolução Mensal de Dividendos &amp; Juros USD (US$)</h2>
+          <div class="h-64">
+            <canvas id="chartUsdProventos"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resumo Anual de Dividendos & Rendimentos USD -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Resumo Anual de Dividendos &amp; Juros em Dólar</h2>
+            <p class="text-xs text-slate-500">Consolidação líquida anual (Dividendos de Stocks/ETFs, REITs e Juros de Renda Fixa USD).</p>
+          </div>
+          <div id="usdAnnualGlobalSummaryBadge" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+            Total Histórico: $0.00 (≈ R$ 0,00)
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Ano</th>
+                <th class="py-3 px-4 text-right">Dividendos (Ações/ETFs)</th>
+                <th class="py-3 px-4 text-right">Dividendos (REITs)</th>
+                <th class="py-3 px-4 text-right">Juros Renda Fixa USD</th>
+                <th class="py-3 px-4 text-right">Total Anual (US$)</th>
+                <th class="py-3 px-4 text-right">Equivalente (R$)</th>
+                <th class="py-3 px-4 text-center">Meses Base</th>
+                <th class="py-3 px-4 text-right">Média Mensal (Ano)</th>
+              </tr>
+            </thead>
+            <tbody id="usdAnnualProventosTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Posição Consolidada em Carteira (Ações, ETFs, REITs & Renda Fixa USD) -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Posição Consolidada em Carteira (Dólar)</h2>
+            <p class="text-xs text-slate-500">Ações, ETFs, REITs e Renda Fixa USD integrados. Vincule qualquer ativo a um objetivo ou edite cotações/saldos manualmente.</p>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Ativo / Título</th>
+                <th class="py-3 px-4">Classe</th>
+                <th class="py-3 px-4">Objetivo / Destino</th>
+                <th class="py-3 px-4 text-right">Qtd. / Principal</th>
+                <th class="py-3 px-4 text-right">Preço Médio</th>
+                <th class="py-3 px-4 text-right">Cotação / Saldo (US$)</th>
+                <th class="py-3 px-4 text-right">Var. Dia</th>
+                <th class="py-3 px-4 text-right">Custo Total</th>
+                <th class="py-3 px-4 text-right">Saldo Atual (US$ / R$)</th>
+                <th class="py-3 px-4 text-right">Lucro/Prejuízo</th>
+                <th class="py-3 px-4 text-right">Proventos (YoC)</th>
+                <th class="py-3 px-4 text-right">% Carteira</th>
+              </tr>
+            </thead>
+            <tbody id="usdPortfolioTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SUB-ABA 2: OPERAÇÕES & RENDA FIXA USD
+         ===================================================================== -->
+    <section id="sub-operacoes" class="hidden space-y-6">
+      <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Registrar Investimento em Dólar (Ações, ETFs, REITs ou Renda Fixa USD)</h2>
+            <p class="text-xs text-slate-500">Suporta cotas fracionadas (ex: 0,4521 cotas de VOO) e aplicações de Renda Fixa USD (Treasuries, Time Deposits/CDs, HYSA).</p>
+          </div>
+          <button type="button" onclick="PageDolar.openSmartImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+            🤖 Ou importe direto do extrato da corretora via IA &rarr;
+          </button>
+        </div>
+
+        <form id="formUsdOperacao" onsubmit="PageDolar.handleAddOperacao(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Data</label>
+            <input type="date" id="usdOpData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Classe / Tipo</label>
+            <select id="usdOpClasse" onchange="PageDolar.onOperacaoClasseChange()" required
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ACAO">📈 Ação (Stock)</option>
+              <option value="ETF">🧺 ETF</option>
+              <option value="REIT">🏢 REIT</option>
+              <option value="RENDA_FIXA_USD">🏦 Renda Fixa USD</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Operação</label>
+            <select id="usdOpTipo" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="COMPRA">Compra / Aplicação</option>
+              <option value="VENDA">Venda / Resgate</option>
+            </select>
+          </div>
+
+          <div>
+            <label id="lblUsdOpTicker" class="block text-xs font-medium text-slate-600 mb-1">Ticker / Código</label>
+            <input type="text" id="usdOpTicker" placeholder="Ex: VOO, AAPL" required class="w-full uppercase rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Corretora</label>
+            <input type="text" id="usdOpCorretora" list="usdCorretorasList" placeholder="Ex: Nomad" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <datalist id="usdCorretorasList">
+              <option value="Nomad"></option>
+              <option value="Inter Global"></option>
+              <option value="Avenue"></option>
+              <option value="Interactive Brokers"></option>
+              <option value="Charles Schwab"></option>
+              <option value="XP Internacional"></option>
+              <option value="BTG Internacional"></option>
+              <option value="Wise"></option>
+            </datalist>
+          </div>
+
+          <div>
+            <label id="lblUsdOpQuantidade" class="block text-xs font-medium text-slate-600 mb-1">Quantidade (Cotas)</label>
+            <input type="number" id="usdOpQuantidade" step="any" min="0.000001" placeholder="1.5" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label id="lblUsdOpPreco" class="block text-xs font-medium text-slate-600 mb-1">Preço Unit. (US$)</label>
+            <input type="number" id="usdOpPreco" step="any" min="0.0001" placeholder="480.00" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Taxas (US$)</label>
+            <input type="number" id="usdOpTaxas" step="0.01" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <!-- Campos Extras para Renda Fixa USD -->
+          <div id="usdOpRfExtras" class="hidden sm:col-span-2 lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-4 bg-blue-50/60 border border-blue-200 rounded-xl p-3">
+            <div>
+              <label class="block text-xs font-semibold text-blue-900 mb-1">Tipo / Emissor Renda Fixa USD</label>
+              <input type="text" id="usdOpNomeAtivo" placeholder="Ex: US Treasury 6M, Time Deposit Nomad, HYSA"
+                class="w-full rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-blue-900 mb-1">Taxa / Yield (% a.a.)</label>
+              <input type="text" id="usdOpTaxaRendimento" placeholder="Ex: 5,10% a.a."
+                class="w-full rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-blue-900 mb-1">Vencimento (Opcional)</label>
+              <input type="date" id="usdOpVencimento"
+                class="w-full rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            </div>
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-3">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Objetivo do Ativo (Opcional)</label>
+            <select id="usdOpObjetivoSelect"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="GERAL">🏦 Carteira Geral (Manter vínculo atual)</option>
+            </select>
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-4">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Observação</label>
+            <input type="text" id="usdOpObs" placeholder="Ex: Aporte mensal ETF S&P 500..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+              + Lançar
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h3 class="text-base font-bold text-slate-800">Histórico de Operações em Dólar</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="usdFilterOpClasse" onchange="PageDolar.renderOperacoesTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <option value="">Todas as classes</option>
+              <option value="ACAO">Ação (Stock)</option>
+              <option value="ETF">ETF</option>
+              <option value="REIT">REIT</option>
+              <option value="RENDA_FIXA_USD">Renda Fixa USD</option>
+            </select>
+            <input type="text" id="usdFilterOperacoes" oninput="PageDolar.renderOperacoesTable()" placeholder="Filtrar por ticker..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase" />
+            <input type="text" id="usdFilterOpCorretora" oninput="PageDolar.renderOperacoesTable()" placeholder="Filtrar por corretora..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Data</th>
+                <th class="py-3 px-4">Operação</th>
+                <th class="py-3 px-4">Classe</th>
+                <th class="py-3 px-4">Ticker / Código</th>
+                <th class="py-3 px-4">Corretora</th>
+                <th class="py-3 px-4 text-right">Qtd.</th>
+                <th class="py-3 px-4 text-right">Preço Unit.</th>
+                <th class="py-3 px-4 text-right">Taxas</th>
+                <th class="py-3 px-4 text-right">Valor Total (US$)</th>
+                <th class="py-3 px-4">Observação</th>
+                <th class="py-3 px-4 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="usdOperacoesTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SUB-ABA 3: DIVIDENDOS, JUROS RF USD & BONIFICAÇÕES
+         ===================================================================== -->
+    <section id="sub-proventos" class="hidden space-y-6">
+      <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Registrar Dividendos, Rendimentos de REITs, Juros RF USD ou Splits</h2>
+            <p class="text-xs text-slate-500">Informe o valor bruto e o imposto retido na fonte EUA (use o atalho <strong>-30% IR EUA</strong> para dividendos tributados).</p>
+          </div>
+          <button type="button" onclick="PageDolar.openSmartImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+            🤖 Importar dividendos do extrato via IA &rarr;
+          </button>
+        </div>
+
+        <form id="formUsdProvento" onsubmit="PageDolar.handleAddProvento(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Data Pagamento</label>
+            <input type="date" id="usdPrData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+            <select id="usdPrTipo" onchange="PageDolar.toggleProventoFields()" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="DIVIDENDO">Dividendo (Stock / ETF)</option>
+              <option value="REIT_DIVIDEND">Dividendo (REIT)</option>
+              <option value="JUROS_RF_USD">Juros Renda Fixa USD</option>
+              <option value="BONIFICACAO">Bonificação / Stock Split</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Ticker / Código</label>
+            <input type="text" id="usdPrTicker" placeholder="Ex: SCHD, O, SGOV" required class="w-full uppercase rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div id="divUsdPrBruto">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Valor Bruto (US$)</label>
+            <div class="flex gap-1">
+              <input type="number" id="usdPrValorBruto" step="0.01" min="0" placeholder="25.00"
+                oninput="PageDolar.syncProventoValues('bruto')"
+                class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <button type="button" id="btnCalcIrEua" onclick="PageDolar.aplicarDescontoIREUA()" title="Aplicar retenção padrão de 30% IR EUA (W-8BEN)"
+                class="px-2 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-semibold whitespace-nowrap">-30% IR</button>
+            </div>
+          </div>
+
+          <div id="divUsdPrImposto">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Imposto Retido EUA (US$)</label>
+            <input type="number" id="usdPrImposto" step="0.01" min="0" value="0"
+              oninput="PageDolar.syncProventoValues('imposto')"
+              class="w-full rounded-lg border border-rose-200 bg-rose-50/30 px-3 py-2 text-sm text-rose-700 font-medium focus:outline-none focus:ring-2 focus:ring-rose-500" />
+          </div>
+
+          <div id="divUsdPrLiquido">
+            <label id="lblUsdPrLiquido" class="block text-xs font-medium text-slate-600 mb-1">Valor Líquido (US$)</label>
+            <input type="number" id="usdPrValorLiquido" step="0.01" min="0" placeholder="17.50"
+              oninput="PageDolar.syncProventoValues('liquido')"
+              class="w-full rounded-lg border border-emerald-300 bg-emerald-50/30 px-3 py-2 text-sm font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+
+          <div id="divUsdQtdBonificada" class="hidden lg:col-span-2">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Qtd. Cotas Adicionadas (Split / Bonificação)</label>
+            <input type="number" id="usdPrQtdBonif" step="any" min="0.000001" placeholder="10" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+              + Registrar
+            </button>
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-7">
+            <input type="text" id="usdPrObs" placeholder="Observação opcional..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </form>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <h3 class="text-base font-bold text-slate-800">Histórico de Dividendos e Rendimentos em Dólar</h3>
+            <div id="usdProventosFilteredTotalBadge" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Total Líquido no Filtro: $0.00 (≈ R$ 0,00 • 0 registros)
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <div class="flex items-center gap-1.5">
+              <label for="usdFilterPrDateStart" class="text-xs text-slate-500">De:</label>
+              <input type="date" id="usdFilterPrDateStart" onchange="PageDolar.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label for="usdFilterPrDateEnd" class="text-xs text-slate-500">Até:</label>
+              <input type="date" id="usdFilterPrDateEnd" onchange="PageDolar.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <select id="usdFilterPrTipo" onchange="PageDolar.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <option value="">Todos os tipos</option>
+              <option value="DIVIDENDO">Dividendo (Stock/ETF)</option>
+              <option value="REIT_DIVIDEND">Dividendo (REIT)</option>
+              <option value="JUROS_RF_USD">Juros Renda Fixa USD</option>
+              <option value="BONIFICACAO">Bonificação / Split</option>
+            </select>
+            <input type="text" id="usdFilterProventos" oninput="PageDolar.renderProventosTable()" placeholder="Filtrar por ticker..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase" />
+            <button type="button" onclick="PageDolar.clearProventosFilters()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">Limpar Filtros</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Data</th>
+                <th class="py-3 px-4">Tipo</th>
+                <th class="py-3 px-4">Ticker</th>
+                <th class="py-3 px-4 text-right">Bruto (US$)</th>
+                <th class="py-3 px-4 text-right">IR EUA (US$)</th>
+                <th class="py-3 px-4 text-right">Líquido (US$)</th>
+                <th class="py-3 px-4 text-right">Qtd. Split/Bonif.</th>
+                <th class="py-3 px-4">Observação</th>
+                <th class="py-3 px-4 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="usdProventosTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SUB-ABA 4: CONVERSÕES DE CÂMBIO BRL <-> USD (IOF, SPREAD E VET)
+         ===================================================================== -->
+    <section id="sub-conversoes" class="hidden space-y-6">
+      <!-- KPIs de Câmbio e Spread -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Total Gasto em Reais (Remessas)</p>
+          <p id="convKpiTotalBrl" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+          <p id="convKpiCount" class="text-xs text-slate-500 mt-1">0 remessa(s) BRL &rarr; USD</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Total Líquido Recebido (USD)</p>
+          <p id="convKpiTotalUsd" class="text-2xl font-bold text-emerald-600 mt-1">$0.00</p>
+          <p id="convKpiSaldoCaixaSub" class="text-xs text-slate-500 mt-1">Caixa não investido: $0.00</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Total Descontado (IOF + Spread)</p>
+          <p id="convKpiCustosTotal" class="text-2xl font-bold text-rose-600 mt-1">R$ 0,00</p>
+          <p id="convKpiCustosBreakdown" class="text-xs text-slate-500 mt-1">IOF: R$ 0,00 • Spread/Taxas: R$ 0,00</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Câmbio Efetivo Médio (VET)</p>
+          <p id="convKpiCambioEfetivo" class="text-2xl font-bold text-indigo-600 mt-1">R$ 0,00</p>
+          <p id="convKpiCambioVsSpot" class="text-xs font-semibold text-slate-500 mt-1">Spot atual: R$ 0,00 (0,00%)</p>
+        </div>
+      </div>
+
+      <!-- Formulário de Registro de Conversão BRL <-> USD -->
+      <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Registrar Conversão de Câmbio (Reais &rarr; Dólares)</h2>
+            <p class="text-xs text-slate-500">Registre quanto saiu em <strong>Reais (R$)</strong>, os descontos de <strong>IOF</strong> e <strong>Spread/Taxas</strong>, e quanto efetivamente ficou em <strong>Dólares (US$)</strong>.</p>
+          </div>
+          <div id="convVetPreview" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200">
+            Câmbio Efetivo (VET): R$ 0,0000 / US$
+          </div>
+        </div>
+
+        <form id="formUsdConversao" onsubmit="PageDolar.handleAddConversao(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Data</label>
+            <input type="date" id="convData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Operação</label>
+            <select id="convTipo" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="REMESSA_BRL_USD">Compra USD (BRL &rarr; USD)</option>
+              <option value="REPATRIACAO_USD_BRL">Venda USD (USD &rarr; BRL)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Instituição</label>
+            <input type="text" id="convCorretora" list="usdCorretorasList" placeholder="Ex: Nomad, Inter" required
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Total Pago em Reais (R$)</label>
+            <input type="number" id="convValorBRL" step="0.01" min="0.01" placeholder="2500.00" required
+              oninput="PageDolar.syncConversaoCalc('brl')"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Cotação Comercial (Opcional)</label>
+            <input type="number" id="convCotacaoComercial" step="0.0001" min="0" placeholder="5.6500"
+              oninput="PageDolar.syncConversaoCalc('comercial')"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div class="lg:col-span-2">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Imposto IOF (R$)</label>
+            <div class="flex gap-1">
+              <input type="number" id="convIofBRL" step="0.01" min="0" value="0"
+                oninput="PageDolar.syncConversaoCalc('iof')"
+                class="w-full rounded-lg border border-rose-200 bg-rose-50/30 px-2.5 py-2 text-sm font-medium text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500" />
+              <button type="button" onclick="PageDolar.aplicarIofPreset(0.0038)" title="Calcular 0,38% de IOF (Conta Investimento)"
+                class="px-2 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-semibold whitespace-nowrap">0,38%</button>
+              <button type="button" onclick="PageDolar.aplicarIofPreset(0.011)" title="Calcular 1,10% de IOF (Conta Corrente / Cartão)"
+                class="px-2 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-[11px] font-semibold whitespace-nowrap">1,10%</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Spread + Taxas (R$)</label>
+            <input type="number" id="convSpreadBRL" step="0.01" min="0" value="0"
+              oninput="PageDolar.syncConversaoCalc('spread')"
+              class="w-full rounded-lg border border-rose-200 bg-rose-50/30 px-3 py-2 text-sm font-medium text-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-500" />
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-2">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Valor Líquido em Dólares (US$)</label>
+            <input type="number" id="convValorUSD" step="0.01" min="0.01" placeholder="438.50" required
+              oninput="PageDolar.syncConversaoCalc('usd')"
+              class="w-full rounded-lg border border-emerald-300 bg-emerald-50/40 px-3 py-2 text-sm font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+
+          <div class="sm:col-span-2 lg:col-span-5">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Observação (Opcional)</label>
+            <input type="text" id="convObs" placeholder="Ex: Remessa mensal via Pix Nomad..."
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div>
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+              + Registrar
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Gráficos de Conversões BRL -> USD -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h3 class="text-sm font-semibold text-slate-700 mb-3">Remessas Mensais: Gasto em Reais (R$) vs. Líquido em Dólar (US$)</h3>
+          <div class="h-64">
+            <canvas id="chartConvMensal"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h3 class="text-sm font-semibold text-slate-700 mb-3">Histórico do Câmbio Efetivo Pago (VET R$/US$) vs. Comercial</h3>
+          <div class="h-64">
+            <canvas id="chartConvVet"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Histórico de Conversões -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-slate-800">Histórico de Conversões BRL &harr; USD</h3>
+            <p class="text-xs text-slate-500">Detalhamento de quanto foi pago em R$, descontos de IOF e spread, e valor líquido creditado em US$.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="convFilterTipo" onchange="PageDolar.renderConversoesTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white">
+              <option value="">Todas as operações</option>
+              <option value="REMESSA_BRL_USD">Compra USD (BRL &rarr; USD)</option>
+              <option value="REPATRIACAO_USD_BRL">Venda USD (USD &rarr; BRL)</option>
+            </select>
+            <input type="text" id="convFilterCorretora" oninput="PageDolar.renderConversoesTable()" placeholder="Filtrar por instituição..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Data</th>
+                <th class="py-3 px-4">Operação</th>
+                <th class="py-3 px-4">Instituição</th>
+                <th class="py-3 px-4 text-right">Valor em R$</th>
+                <th class="py-3 px-4 text-right">IOF (R$)</th>
+                <th class="py-3 px-4 text-right">Spread / Taxas</th>
+                <th class="py-3 px-4 text-right">Custo (%)</th>
+                <th class="py-3 px-4 text-right">Líquido em US$</th>
+                <th class="py-3 px-4 text-right">Câmbio Efetivo (VET)</th>
+                <th class="py-3 px-4">Observação</th>
+                <th class="py-3 px-4 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="conversoesTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================================
+       MODAL: IMPORTADOR INTELIGENTE USD & CÂMBIO (PLANILHA + IA GEMINI)
+       ========================================================================= -->
+  <div id="usdSmartImportModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>🤖</span> Importador Inteligente USD &amp; Câmbio (Nomad, Avenue, Inter, Wise, IBKR)
+          </h3>
+          <p class="text-xs text-slate-500 mt-1">
+            Envie o extrato/comprovante (<strong>PDF, Print/Imagem, Excel/CSV</strong>) ou cole o texto. A IA identifica <strong>Conversões BRL &rarr; USD (IOF + Spread)</strong>, <strong>Compras/Vendas (Ações, ETFs, REITs, Renda Fixa USD)</strong> e <strong>Dividendos/Juros USD</strong>.
+          </p>
+        </div>
+        <button type="button" onclick="PageDolar.closeSmartImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wide text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">1. Planilha / Backup Excel</span>
+              <span class="text-[11px] text-slate-400">100% Local</span>
+            </div>
+            <h4 class="text-sm font-bold text-slate-800">Importar Planilha de Backup ou CSV Estruturado</h4>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              Carregue o arquivo <code>backup_patrimonial_completo_*.xlsx</code> para restaurar abas <code>InvestimentosUSD</code>, <code>ProventosUSD</code> e <code>ConversoesUSD</code> automaticamente.
+            </p>
+          </div>
+          <div class="pt-2">
+            <label class="w-full py-3 px-4 rounded-xl border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition cursor-pointer flex flex-col items-center justify-center gap-1 text-center">
+              <span>📂 Selecionar arquivo .xlsx ou .xls</span>
+              <input type="file" id="usdExcelInput" accept=".xlsx,.xls" class="hidden" onchange="PageDolar.handleUsdExcelUpload(event)" />
+            </label>
+          </div>
+        </div>
+
+        <div class="border border-indigo-200 rounded-xl p-4 bg-indigo-50/40 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full">2. Leitura com IA (Gemini)</span>
+            <span class="text-[11px] text-indigo-600 font-medium">PDF, Print, CSV ou Texto</span>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Chave API do Google AI Studio (salva só no seu PC)</label>
+            <div class="flex gap-1.5">
+              <input type="password" id="usdGeminiApiKeyInput" placeholder="Cole sua chave AIzaSy..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" onclick="PageDolar.saveGeminiKey()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium whitespace-nowrap">Salvar Chave</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Enviar Extrato / Comprovante (PDF, Print, CSV)</label>
+              <input type="file" id="usdAiFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv,.txt" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Ou cole o texto / comprovante aqui</label>
+              <textarea id="usdAiTextPrompt" rows="2" placeholder="Ex: Remessa Nomad R$ 2.500,00 | IOF R$ 9,50 | Spread R$ 25,00 | Recebido US$ 435,20..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            </div>
+          </div>
+
+          <button type="button" id="btnRunUsdAiExtract" onclick="PageDolar.runAiExtraction()" class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+            <span>✨</span> Analisar com IA (Câmbio, Operações e Dividendos)
+          </button>
+        </div>
+      </div>
+
+      <div id="usdImportStatusBanner" class="hidden rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+
+      <div id="usdStagingContainer" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold text-slate-800">Itens USD &amp; Câmbio Identificados para Conferência</h4>
+            <p id="usdStagingSummaryText" class="text-xs text-slate-500">0 itens encontrados.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="PageDolar.toggleAllStaging(true)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Marcar Todos</button>
+            <button type="button" onclick="PageDolar.toggleAllStaging(false)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Desmarcar Todos</button>
+            <button type="button" onclick="PageDolar.confirmStagingImport()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">✅ Confirmar e Lançar</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto max-h-72">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th class="py-2.5 px-3 text-center">Importar</th>
+                <th class="py-2.5 px-3">Categoria / Tipo</th>
+                <th class="py-2.5 px-3">Data</th>
+                <th class="py-2.5 px-3">Ativo / Detalhe</th>
+                <th class="py-2.5 px-3">Corretora</th>
+                <th class="py-2.5 px-3 text-right">Qtd. / R$</th>
+                <th class="py-2.5 px-3 text-right">Valor Líquido (US$)</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody id="usdStagingTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts Compartilhados + Motor Objetivos + Controlador Exclusivo Dólar -->
+  <script src="js/core.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/quotes.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/engines/calc-objetivos.js"></script>
+  <script src="js/page-dolar.js"></script>
+</body>
+</html>

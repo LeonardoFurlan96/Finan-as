@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ações B3 — Gestão Patrimonial</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Cabeçalho e Menu Principal injetados pelo js/layout.js -->
+  <div id="app-header"></div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Barra Superior da Página B3 (Sub-abas + Botão Importador) -->
+    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="sub-btn-posicoes" onclick="PageB3.switchSubTab('posicoes')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 text-white transition">
+          📊 Posição &amp; Gráficos
+        </button>
+        <button type="button" id="sub-btn-operacoes" onclick="PageB3.switchSubTab('operacoes')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          🔄 Operações (Compra/Venda)
+        </button>
+        <button type="button" id="sub-btn-proventos" onclick="PageB3.switchSubTab('proventos')"
+          class="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+          💰 Proventos &amp; Bonificações
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" id="btnRefreshB3Quotes" onclick="PageB3.refreshQuotes()"
+          class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <span>🔄</span> Atualizar Cotações
+        </button>
+        <button type="button" onclick="PageB3.configureBrapiToken()"
+          title="Opcional: informe um token gratuito da brapi.dev para prioridade nas cotações B3"
+          class="px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-xs font-medium transition">
+          🔑 Token Brapi
+        </button>
+        <a href="objetivos.html"
+          class="px-3 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition">
+          🎯 Ir para Objetivos &rarr;
+        </a>
+        <button type="button" onclick="PageB3.openSmartImportModal()"
+          class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <span>🤖</span> Importar Extrato B3 (Excel / IA)
+        </button>
+      </div>
+    </div>
+
+    <!-- =====================================================================
+         SUB-ABA 1: POSIÇÃO CONSOLIDADA, GRÁFICOS & PROVENTOS ANUAIS
+         ===================================================================== -->
+    <section id="sub-posicoes" class="space-y-6">
+      <!-- Filtro de Período e Objetivo -->
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-xs font-bold uppercase tracking-wide text-slate-600">📅 Período de Análise B3:</span>
+          <div class="flex items-center gap-1.5">
+            <label for="dashFilterObjetivo" class="text-xs font-medium text-slate-500">Objetivo:</label>
+            <select id="dashFilterObjetivo" onchange="PageB3.renderAll()"
+              class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="ALL">Todos</option>
+              <option value="GERAL">🏦 Carteira Geral</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1.5">
+            <label for="dashDateStart" class="text-xs text-slate-500">De:</label>
+            <input type="date" id="dashDateStart" onchange="PageB3.renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="flex items-center gap-1.5">
+            <label for="dashDateEnd" class="text-xs text-slate-500">Até:</label>
+            <input type="date" id="dashDateEnd" onchange="PageB3.renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="PageB3.setDashDatePreset('ytd')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">Este Ano</button>
+            <button type="button" onclick="PageB3.setDashDatePreset('12m')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">12 Meses</button>
+            <button type="button" onclick="PageB3.setDashDatePreset('all')" class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">Tudo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPIs Principais -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Patrimônio em B3</p>
+          <p id="kpiPatrimonio" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+          <p id="kpiAtivosCount" class="text-xs text-slate-500 mt-1">0 ativos em custódia</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Custo Investido</p>
+          <p id="kpiCusto" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+          <p class="text-xs text-slate-500 mt-1">Base Preço Médio</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Valorização (Posição)</p>
+          <p id="kpiValorizacao" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+          <p id="kpiValorizacaoPct" class="text-xs font-semibold mt-1">0,00%</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Proventos no Período</p>
+          <p id="kpiProventos" class="text-2xl font-bold text-emerald-600 mt-1">R$ 0,00</p>
+          <p id="kpiYoC" class="text-xs text-slate-500 mt-1">Yield on Cost: 0,00%</p>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+          <p class="text-xs font-medium text-slate-500 uppercase">Retorno Total Geral</p>
+          <p id="kpiRetornoTotal" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+          <p id="kpiRetornoTotalSub" class="text-xs text-slate-500 mt-1">Lucro em vendas: R$ 0,00</p>
+        </div>
+      </div>
+
+      <!-- Gráficos -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Alocação por Ativo (%)</h2>
+          <div class="h-64 flex items-center justify-center">
+            <canvas id="chartAlocacao"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Custo Investido vs. Saldo Atual</h2>
+          <div class="h-64">
+            <canvas id="chartCustoSaldo"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+          <h2 class="text-sm font-semibold text-slate-700 mb-3">Evolução Mensal de Proventos (R$)</h2>
+          <div class="h-64">
+            <canvas id="chartProventos"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Resumo Anual de Proventos -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Resumo Anual de Proventos &amp; Média Mensal</h2>
+            <p class="text-xs text-slate-500">Consolidação histórica por ano (Dividendos, JCP e Rendimentos).</p>
+          </div>
+          <div id="annualGlobalSummaryBadge" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+            Total Histórico: R$ 0,00
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Ano</th>
+                <th class="py-3 px-4 text-right">Dividendos</th>
+                <th class="py-3 px-4 text-right">JCP</th>
+                <th class="py-3 px-4 text-right">Rendimentos</th>
+                <th class="py-3 px-4 text-right">Total Anual</th>
+                <th class="py-3 px-4 text-center">Meses Base</th>
+                <th class="py-3 px-4 text-right">Média Mensal (Ano)</th>
+                <th class="py-3 px-4 text-right">Média Mensal (12m)</th>
+              </tr>
+            </thead>
+            <tbody id="annualProventosTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Posição Consolidada em Carteira -->
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-slate-800">Posição Consolidada em Carteira</h2>
+            <p class="text-xs text-slate-500">Vincule qualquer ativo a um objetivo ou deixe na Carteira Geral. Cotações atualizadas ao sincronizar (editáveis manualmente).</p>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Ativo</th>
+                <th class="py-3 px-4">Objetivo / Destino</th>
+                <th class="py-3 px-4 text-right">Qtd.</th>
+                <th class="py-3 px-4 text-right">Preço Médio</th>
+                <th class="py-3 px-4 text-right">Cotação Atual</th>
+                <th class="py-3 px-4 text-right">Var. Dia</th>
+                <th class="py-3 px-4 text-right">Custo Total</th>
+                <th class="py-3 px-4 text-right">Saldo Atual</th>
+                <th class="py-3 px-4 text-right">Lucro/Prejuízo</th>
+                <th class="py-3 px-4 text-right">Proventos (YoC)</th>
+                <th class="py-3 px-4 text-right">% Carteira</th>
+              </tr>
+            </thead>
+            <tbody id="portfolioTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SUB-ABA 2: OPERAÇÕES B3 (COMPRA & VENDA)
+         ===================================================================== -->
+    <section id="sub-operacoes" class="hidden space-y-6">
+      <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <h2 class="text-base font-bold text-slate-800">Registrar Operação Manualmente</h2>
+          <button type="button" onclick="PageB3.openSmartImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+            🤖 Ou importe várias operações direto do extrato da B3 &rarr;
+          </button>
+        </div>
+
+        <form id="formOperacao" onsubmit="PageB3.handleAddOperacao(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Data</label>
+            <input type="date" id="opData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+            <select id="opTipo" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="COMPRA">Compra</option>
+              <option value="VENDA">Venda</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Ticker (B3)</label>
+            <input type="text" id="opTicker" placeholder="Ex: ITSA4" required class="w-full uppercase rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Corretora</label>
+            <input type="text" id="opCorretora" list="corretorasList" placeholder="Ex: XP" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+            <datalist id="corretorasList">
+              <option value="XP Investimentos"></option>
+              <option value="BTG Pactual"></option>
+              <option value="Nubank / NuInvest"></option>
+              <option value="Clear"></option>
+              <option value="Rico"></option>
+              <option value="Inter"></option>
+              <option value="Itaú Corretora"></option>
+              <option value="BB Investimentos"></option>
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Quantidade</label>
+            <input type="number" id="opQuantidade" step="1" min="1" placeholder="100" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Preço Unit. (R$)</label>
+            <input type="number" id="opPreco" step="0.01" min="0.01" placeholder="10,50" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Taxas B3 (R$)</label>
+            <input type="number" id="opTaxas" step="0.01" min="0" value="0" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+              + Lançar
+            </button>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-3">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Objetivo do Ativo (Opcional)</label>
+            <select id="opObjetivoSelect"
+              class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="GERAL">🏦 Carteira Geral (Manter vínculo atual)</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-5">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Observação</label>
+            <input type="text" id="opObs" placeholder="Observação opcional..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </form>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h3 class="text-base font-bold text-slate-800">Histórico de Operações</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="filterOperacoes" oninput="PageB3.renderOperacoesTable()" placeholder="Filtrar por ticker..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase" />
+            <input type="text" id="filterOpCorretora" oninput="PageB3.renderOperacoesTable()" placeholder="Filtrar por corretora..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Data</th>
+                <th class="py-3 px-4">Tipo</th>
+                <th class="py-3 px-4">Ticker</th>
+                <th class="py-3 px-4">Corretora</th>
+                <th class="py-3 px-4 text-right">Qtd.</th>
+                <th class="py-3 px-4 text-right">Preço Unit.</th>
+                <th class="py-3 px-4 text-right">Taxas</th>
+                <th class="py-3 px-4 text-right">Valor Total</th>
+                <th class="py-3 px-4">Observação</th>
+                <th class="py-3 px-4 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="operacoesTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SUB-ABA 3: PROVENTOS & BONIFICAÇÕES B3
+         ===================================================================== -->
+    <section id="sub-proventos" class="hidden space-y-6">
+      <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+          <h2 class="text-base font-bold text-slate-800">Registrar Dividendos, JCP, Rendimentos ou Bonificações</h2>
+          <button type="button" onclick="PageB3.openSmartImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+            🤖 Importar proventos direto do extrato da B3 &rarr;
+          </button>
+        </div>
+
+        <form id="formProvento" onsubmit="PageB3.handleAddProvento(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Data Pagamento</label>
+            <input type="date" id="prData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+            <select id="prTipo" onchange="PageB3.toggleProventoFields()" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="DIVIDENDO">Dividendo</option>
+              <option value="JCP">JCP (Juros sobre Capital Próprio)</option>
+              <option value="RENDIMENTO">Rendimento (FII / ETF / BDR)</option>
+              <option value="BONIFICACAO">Bonificação em Ações</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">Ticker (B3)</label>
+            <input type="text" id="prTicker" placeholder="Ex: BBAS3" required class="w-full uppercase rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div id="divValorLiquido">
+            <label id="lblValorLiquido" class="block text-xs font-medium text-slate-600 mb-1">Valor Líquido Recebido (R$)</label>
+            <div class="flex gap-1">
+              <input type="number" id="prValor" step="0.01" min="0" placeholder="85,00" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <button type="button" id="btnCalcJcp" onclick="PageB3.aplicarDescontoIRJCP()" title="Descontar 15% de IR sobre valor bruto"
+                class="hidden px-2.5 py-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs font-semibold whitespace-nowrap">-15% IR</button>
+            </div>
+          </div>
+          <div id="divQtdBonificada" class="hidden">
+            <label class="block text-xs font-medium text-slate-600 mb-1">Qtd. Ações Bonificadas</label>
+            <input type="number" id="prQtdBonif" step="1" min="1" placeholder="10" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+          <div>
+            <button type="submit" class="w-full py-2 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+              + Registrar
+            </button>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-6">
+            <input type="text" id="prObs" placeholder="Observação opcional..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+        </form>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-200 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <h3 class="text-base font-bold text-slate-800">Histórico de Proventos e Bonificações</h3>
+            <div id="proventosFilteredTotalBadge" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200">
+              Total no Filtro: R$ 0,00 (0 registros)
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <div class="flex items-center gap-1.5">
+              <label for="filterPrDateStart" class="text-xs text-slate-500">De:</label>
+              <input type="date" id="filterPrDateStart" onchange="PageB3.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label for="filterPrDateEnd" class="text-xs text-slate-500">Até:</label>
+              <input type="date" id="filterPrDateEnd" onchange="PageB3.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs" />
+            </div>
+            <select id="filterPrTipo" onchange="PageB3.renderProventosTable()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+              <option value="">Todos os tipos</option>
+              <option value="DIVIDENDO">Dividendo</option>
+              <option value="JCP">JCP</option>
+              <option value="RENDIMENTO">Rendimento</option>
+              <option value="BONIFICACAO">Bonificação</option>
+            </select>
+            <input type="text" id="filterProventos" oninput="PageB3.renderProventosTable()" placeholder="Filtrar por ticker..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs uppercase" />
+            <button type="button" onclick="PageB3.clearProventosFilters()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">Limpar Filtros</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+                <th class="py-3 px-4">Data</th>
+                <th class="py-3 px-4">Tipo</th>
+                <th class="py-3 px-4">Ticker</th>
+                <th class="py-3 px-4 text-right">Valor Líquido</th>
+                <th class="py-3 px-4 text-right">Qtd. Bonificada</th>
+                <th class="py-3 px-4">Observação</th>
+                <th class="py-3 px-4 text-center">Ação</th>
+              </tr>
+            </thead>
+            <tbody id="proventosTableBody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================================
+       MODAL: IMPORTADOR INTELIGENTE B3 (EXCEL AUTÔNOMO + IA GEMINI)
+       ========================================================================= -->
+  <div id="smartImportModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>🤖</span> Importador Inteligente de Extrato B3 &amp; Assistente IA
+          </h3>
+          <p class="text-xs text-slate-500 mt-1">
+            Envie a planilha oficial da Área do Investidor B3 (<code>.xlsx</code>) para leitura autônoma ou use a IA (<strong>Gemini</strong>) para extrair dados de <strong>PDFs, Notas de Corretagem ou Texto</strong>.
+          </p>
+        </div>
+        <button type="button" onclick="PageB3.closeSmartImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase tracking-wide text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">1. Modo Autônomo (Sem API)</span>
+              <span class="text-[11px] text-slate-400">100% Local</span>
+            </div>
+            <h4 class="text-sm font-bold text-slate-800">Planilha Excel da B3 (Movimentação / Negociação)</h4>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              Baixe o relatório em <strong>.xlsx</strong> na Área do Investidor da B3 (<code>investidor.b3.com.br</code>). O sistema identifica compras, vendas, dividendos, JCP, rendimentos e bonificações.
+            </p>
+          </div>
+          <div class="pt-2">
+            <label class="w-full py-3 px-4 rounded-xl border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition cursor-pointer flex flex-col items-center justify-center gap-1 text-center">
+              <span>📂 Selecionar arquivo .xlsx ou .xls da B3</span>
+              <input type="file" id="b3ExcelInput" accept=".xlsx,.xls" class="hidden" onchange="PageB3.handleB3ExcelUpload(event)" />
+            </label>
+          </div>
+        </div>
+
+        <div class="border border-indigo-200 rounded-xl p-4 bg-indigo-50/40 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full">2. Leitura com IA (Gemini)</span>
+            <span class="text-[11px] text-indigo-600 font-medium">PDF, Nota ou Texto</span>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Chave API do Google AI Studio (salva só no seu PC)</label>
+            <div class="flex gap-1.5">
+              <input type="password" id="geminiApiKeyInput" placeholder="Cole sua chave AIzaSy..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <button type="button" onclick="PageB3.saveGeminiKey()" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium whitespace-nowrap">Salvar Chave</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Enviar PDF (Extrato B3 / Nota)</label>
+              <input type="file" id="aiFileInput" accept=".pdf,.xlsx,.xls,.csv,.txt" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-medium text-slate-600 mb-1">Ou digite/cole o texto aqui</label>
+              <textarea id="aiTextPrompt" rows="2" placeholder="Ex: Comprei 100 ITSA4 a 10,30 na XP dia 28/11..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            </div>
+          </div>
+
+          <button type="button" id="btnRunAiExtract" onclick="PageB3.runAiExtraction()" class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+            <span>✨</span> Analisar com IA e Classificar Itens
+          </button>
+        </div>
+      </div>
+
+      <div id="importStatusBanner" class="hidden rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+
+      <div id="stagingContainer" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold text-slate-800">Itens B3 Identificados para Conferência</h4>
+            <p id="stagingSummaryText" class="text-xs text-slate-500">0 itens encontrados.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="PageB3.toggleAllStaging(true)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Marcar Todos</button>
+            <button type="button" onclick="PageB3.toggleAllStaging(false)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Desmarcar Todos</button>
+            <button type="button" onclick="PageB3.confirmStagingImport()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">✅ Confirmar e Lançar</button>
+          </div>
+        </div>
+        <div class="overflow-x-auto max-h-72">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th class="py-2.5 px-3 text-center">Importar</th>
+                <th class="py-2.5 px-3">Destino / Tipo</th>
+                <th class="py-2.5 px-3">Data</th>
+                <th class="py-2.5 px-3">Ticker</th>
+                <th class="py-2.5 px-3">Corretora</th>
+                <th class="py-2.5 px-3 text-right">Qtd.</th>
+                <th class="py-2.5 px-3 text-right">Valor / Preço</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody id="stagingTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts Compartilhados + Motor Objetivos + Controlador Exclusivo B3 -->
+  <script src="js/core.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/quotes.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/engines/calc-objetivos.js"></script>
+  <script src="js/page-b3.js"></script>
+</body>
+</html>

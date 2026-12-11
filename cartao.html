@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cartão de Crédito — Gestão Patrimonial</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Cabeçalho e Menu Principal injetados pelo js/layout.js -->
+  <div id="app-header"></div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Barra de Filtros da Fatura e Botão Importador -->
+    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-xs font-bold uppercase tracking-wide text-slate-600">💳 Fatura de Referência:</span>
+
+        <div class="flex items-center gap-1.5">
+          <input type="month" id="ccFilterMonth" onchange="PageCartao.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <button type="button" onclick="PageCartao.shiftFilterMonth(-1)" title="Mês anterior"
+            class="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">&larr;</button>
+          <button type="button" onclick="PageCartao.setFilterCurrentMonth()"
+            class="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition">Mês Atual</button>
+          <button type="button" onclick="PageCartao.shiftFilterMonth(1)" title="Próximo mês"
+            class="px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">&rarr;</button>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <label for="ccFilterCard" class="text-xs font-medium text-slate-500">Cartão:</label>
+          <select id="ccFilterCard" onchange="PageCartao.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Todos os Cartões</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <label for="ccFilterCategoria" class="text-xs font-medium text-slate-500">Categoria:</label>
+          <select id="ccFilterCategoria" onchange="PageCartao.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Todas</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="PageCartao.openImportModal()"
+          class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <span>🤖</span> Importar Fatura (PDF / CSV / IA)
+        </button>
+      </div>
+    </div>
+
+    <!-- KPIs de Cartão de Crédito -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Fatura no Mês Selecionado</p>
+        <p id="ccKpiFaturaAtual" class="text-2xl font-bold text-rose-600 mt-1">R$ 0,00</p>
+        <p id="ccKpiFaturaAtualSub" class="text-xs text-slate-500 mt-1">0 lançamento(s) na fatura</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Próxima Fatura (Mês Seguinte)</p>
+        <p id="ccKpiProximaFatura" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+        <p id="ccKpiProximaFaturaSub" class="text-xs text-slate-500 mt-1">Parcelas já programadas</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Comprometido Futuro (Total)</p>
+        <p id="ccKpiTotalFuturo" class="text-2xl font-bold text-amber-600 mt-1">R$ 0,00</p>
+        <p id="ccKpiTotalFuturoSub" class="text-xs text-slate-500 mt-1">Do mês selecionado em diante</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Maior Categoria na Fatura</p>
+        <p id="ccKpiTopCategoria" class="text-2xl font-bold text-blue-600 mt-1">-</p>
+        <p id="ccKpiTopCategoriaSub" class="text-xs text-slate-500 mt-1">R$ 0,00 (0%)</p>
+      </div>
+    </div>
+
+    <!-- Matriz de Projeção de Faturas por Cartão (Próximos 6 Meses) -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Projeção de Faturas por Cartão (6 Meses)</h2>
+          <p class="text-xs text-slate-500">Clique no cabeçalho de qualquer mês para inspecionar os itens daquela fatura.</p>
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead id="ccProjectionHead"></thead>
+          <tbody id="ccProjectionBody" class="divide-y divide-slate-100"></tbody>
+          <tfoot id="ccProjectionFoot" class="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900"></tfoot>
+        </table>
+      </div>
+    </div>
+
+    <!-- Gráficos do Cartão -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-2 bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Evolução das Faturas Futuras por Cartão (R$)</h3>
+        <div class="h-64">
+          <canvas id="chartCcProjecao"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Categorias na Fatura Selecionada</h3>
+        <div class="h-64 flex items-center justify-center">
+          <canvas id="chartCcCategorias"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Formulário de Lançamento de Compra no Cartão -->
+    <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Lançar Compra no Cartão de Crédito</h2>
+          <p class="text-xs text-slate-500">Compras parceladas são divididas automaticamente nos meses seguintes a partir da 1ª fatura.</p>
+        </div>
+        <button type="button" onclick="PageCartao.openImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+          🤖 Ou importe a fatura completa em PDF / CSV &rarr;
+        </button>
+      </div>
+
+      <form id="formCartaoCredito" onsubmit="PageCartao.handleAddCompra(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Data da Compra</label>
+          <input type="date" id="ccDataCompra" onchange="PageCartao.syncDefaultFirstInvoice()" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Cartão</label>
+          <input type="text" id="ccCartao" list="ccCardsList" placeholder="Ex: Nubank" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <datalist id="ccCardsList">
+            <option value="Nubank"></option>
+            <option value="Itaú"></option>
+            <option value="Inter"></option>
+            <option value="XP"></option>
+            <option value="Banco do Brasil"></option>
+            <option value="C6 Bank"></option>
+          </datalist>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Categoria</label>
+          <select id="ccCategoria" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Estabelecimento / Descrição</label>
+          <input type="text" id="ccDescricao" placeholder="Ex: Supermercado, Farmácia, Passagem..." required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Valor Total (R$)</label>
+          <input type="number" id="ccValorTotal" step="0.01" min="0.01" oninput="PageCartao.updateInstallmentPreview()" placeholder="300,00" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Parcelas</label>
+          <input type="number" id="ccParcelas" step="1" min="1" max="48" value="1" oninput="PageCartao.updateInstallmentPreview()" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">1ª Fatura (Mês)</label>
+          <input type="month" id="ccMesPrimeiraFatura" required
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="sm:col-span-2 lg:col-span-5">
+          <input type="text" id="ccObs" placeholder="Observação opcional..."
+            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="lg:col-span-1 flex items-center justify-end">
+          <span id="ccParcelaPreview" class="text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-2 rounded-lg w-full text-center">
+            1x à vista
+          </span>
+        </div>
+
+        <div class="sm:col-span-2 lg:col-span-2">
+          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+            + Lançar no Cartão
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tabelas: Itens da Fatura do Mês vs. Histórico Geral de Compras -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="ccSubBtnFatura" onclick="PageCartao.switchTableMode('fatura')"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white transition">
+            🧾 Itens da Fatura Selecionada
+          </button>
+          <button type="button" id="ccSubBtnCompras" onclick="PageCartao.switchTableMode('compras')"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+            🛍️ Todas as Compras Lançadas (Original)
+          </button>
+          <span id="ccTableBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">0 itens</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <input type="text" id="ccFilterSearch" oninput="PageCartao.renderAll()" placeholder="Buscar estabelecimento ou obs..."
+            class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+        </div>
+      </div>
+
+      <!-- Visão 1: Itens da Fatura do Mês -->
+      <div id="ccSubFatura" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 px-4">Data Compra</th>
+              <th class="py-3 px-4">Cartão</th>
+              <th class="py-3 px-4">Categoria</th>
+              <th class="py-3 px-4">Descrição</th>
+              <th class="py-3 px-4 text-center">Parcela</th>
+              <th class="py-3 px-4 text-right">Valor na Fatura</th>
+              <th class="py-3 px-4 text-right">Total Compra</th>
+              <th class="py-3 px-4 text-center">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="ccFaturaTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+
+      <!-- Visão 2: Todas as Compras Originais -->
+      <div id="ccSubCompras" class="hidden overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 px-4">Data Compra</th>
+              <th class="py-3 px-4">Cartão</th>
+              <th class="py-3 px-4">Categoria</th>
+              <th class="py-3 px-4">Descrição</th>
+              <th class="py-3 px-4 text-center">1ª Fatura</th>
+              <th class="py-3 px-4 text-center">Plano</th>
+              <th class="py-3 px-4 text-right">Valor Total</th>
+              <th class="py-3 px-4 text-center">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="ccComprasTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODAL: IMPORTADOR INTELIGENTE DE FATURA DE CARTÃO (CSV + IA GEMINI)
+       ========================================================================= -->
+  <div id="ccImportModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>🤖</span> Importar Fatura de Cartão de Crédito (PDF / CSV / IA)
+          </h3>
+          <p class="text-xs text-slate-500 mt-1">
+            Envie o PDF ou CSV da fatura (Nubank, Itaú, etc.). A IA identifica cada compra, a categoria e o número de parcelas restantes.
+          </p>
+        </div>
+        <button type="button" onclick="PageCartao.closeImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <!-- Parâmetros Padrão da Fatura Importada -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Cartão desta Fatura</label>
+          <input type="text" id="ccImportCardHint" list="ccCardsList" placeholder="Ex: Nubank ou Itaú"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Mês de Vencimento desta Fatura</label>
+          <input type="month" id="ccImportFirstMonth"
+            class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">Chave API Google AI Studio</label>
+          <div class="flex gap-1.5">
+            <input type="password" id="ccGeminiApiKeyInput" placeholder="Cole sua chave AIzaSy..."
+              class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            <button type="button" onclick="PageCartao.saveGeminiKey()"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium whitespace-nowrap">Salvar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Leitura Direta CSV (Sem API) -->
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2">
+            <span class="text-xs font-bold uppercase tracking-wide text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">1. CSV Direto (Sem API)</span>
+            <h4 class="text-sm font-bold text-slate-800">Arquivo CSV da Fatura</h4>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              Compatível com exportação CSV de faturas (colunas <code>date, title, amount</code> ou <code>Data, Descrição, Valor</code>).
+            </p>
+          </div>
+          <label class="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition cursor-pointer text-center">
+            📂 Selecionar arquivo .csv / .xlsx
+            <input type="file" id="ccCsvInput" accept=".csv,.xlsx,.xls" class="hidden" onchange="PageCartao.handleDirectCsvUpload(event)" />
+          </label>
+        </div>
+
+        <!-- Leitura via IA Gemini (PDF, Imagem ou Texto) -->
+        <div class="lg:col-span-2 border border-indigo-200 rounded-xl p-4 bg-indigo-50/40 space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full">2. Análise Inteligente com IA (Gemini)</span>
+            <span class="text-[11px] text-indigo-700 font-medium">Lê PDF de Fatura, Print ou Texto</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">PDF ou Imagem da Fatura</label>
+              <input type="file" id="ccAiFileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.xlsx,.txt"
+                class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Ou cole as linhas da fatura aqui</label>
+              <textarea id="ccAiTextPrompt" rows="2" placeholder="Ex: 02/12 Supermercado 185,40 | 04/12 Loja XYZ 03/10 120,00..."
+                class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            </div>
+          </div>
+
+          <button type="button" id="btnRunCcAiExtract" onclick="PageCartao.runAiExtraction()"
+            class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+            <span>✨</span> Extrair Compras e Parcelas da Fatura com IA
+          </button>
+        </div>
+      </div>
+
+      <div id="ccImportStatusBanner" class="hidden rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+
+      <!-- Tabela de Conferência -->
+      <div id="ccStagingContainer" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold text-slate-800">Compras Identificadas na Fatura</h4>
+            <p id="ccStagingSummaryText" class="text-xs text-slate-500">0 compras encontradas.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="PageCartao.toggleAllStaging(true)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Marcar Todos</button>
+            <button type="button" onclick="PageCartao.toggleAllStaging(false)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Desmarcar Todos</button>
+            <button type="button" onclick="PageCartao.confirmStagingImport()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">✅ Confirmar e Lançar no Cartão</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-80">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th class="py-2.5 px-3 text-center">Importar</th>
+                <th class="py-2.5 px-3">Data</th>
+                <th class="py-2.5 px-3">Cartão</th>
+                <th class="py-2.5 px-3">Categoria</th>
+                <th class="py-2.5 px-3">Descrição (Editável)</th>
+                <th class="py-2.5 px-3 text-right">Valor Parcela (R$)</th>
+                <th class="py-2.5 px-3 text-center">Parc. Restantes</th>
+                <th class="py-2.5 px-3 text-center">1ª Fatura</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody id="ccStagingTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts Compartilhados + Controlador Exclusivo Cartão de Crédito -->
+  <script src="js/core.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/quotes.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/page-cartao.js"></script>
+</body>
+</html>

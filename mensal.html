@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Controle Mensal — Gestão Patrimonial</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Cabeçalho e Menu Principal injetados pelo js/layout.js -->
+  <div id="app-header"></div>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+    <!-- Barra de Filtros por Ano, Mês, Conta, Cartão e Botão IA -->
+    <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-xs font-bold uppercase tracking-wide text-slate-600">📅 Filtro de Período:</span>
+
+        <div class="flex items-center gap-1.5">
+          <label for="finFilterYear" class="text-xs font-medium text-slate-500">Ano:</label>
+          <select id="finFilterYear" onchange="PageMensal.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <label for="finFilterMonth" class="text-xs font-medium text-slate-500">Mês:</label>
+          <select id="finFilterMonth" onchange="PageMensal.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Todos os Meses (Ano Inteiro)</option>
+            <option value="01">01 - Janeiro</option>
+            <option value="02">02 - Fevereiro</option>
+            <option value="03">03 - Março</option>
+            <option value="04">04 - Abril</option>
+            <option value="05">05 - Maio</option>
+            <option value="06">06 - Junho</option>
+            <option value="07">07 - Julho</option>
+            <option value="08">08 - Agosto</option>
+            <option value="09">09 - Setembro</option>
+            <option value="10">10 - Outubro</option>
+            <option value="11">11 - Novembro</option>
+            <option value="12">12 - Dezembro</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <label for="finFilterAccount" class="text-xs font-medium text-slate-500">Conta/Cartão:</label>
+          <select id="finFilterAccount" onchange="PageMensal.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Todas as Contas</option>
+          </select>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <label for="finFilterStatus" class="text-xs font-medium text-slate-500">Status:</label>
+          <select id="finFilterStatus" onchange="PageMensal.renderAll()"
+            class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALL">Todos</option>
+            <option value="PAGO">Pago / Recebido</option>
+            <option value="PENDENTE">Pendente</option>
+          </select>
+        </div>
+
+        <label class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 px-2.5 py-1.5 rounded-lg cursor-pointer select-none">
+          <input type="checkbox" id="finIncludeCartao" checked onchange="PageMensal.renderAll()" class="rounded border-slate-300 text-blue-600" />
+          <span>Somar Faturas do Cartão</span>
+        </label>
+
+        <button type="button" onclick="PageMensal.resetFilters()"
+          class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition">
+          Limpar Filtros
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="PageMensal.openImportModal()"
+          class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
+          <span>🤖</span> Importar Extrato / Excel (IA)
+        </button>
+      </div>
+    </div>
+
+    <!-- Cards de KPIs Financeiros -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Receitas no Período</p>
+        <p id="finKpiReceitas" class="text-2xl font-bold text-emerald-600 mt-1">R$ 0,00</p>
+        <p id="finKpiReceitasSub" class="text-xs text-slate-500 mt-1">0 lançamentos</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Despesas no Período</p>
+        <p id="finKpiDespesas" class="text-2xl font-bold text-rose-600 mt-1">R$ 0,00</p>
+        <p id="finKpiDespesasSub" class="text-xs text-slate-500 mt-1">Pendente: R$ 0,00</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Balanço (Receitas - Despesas)</p>
+        <p id="finKpiSaldo" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+        <p id="finKpiPoupanca" class="text-xs font-semibold text-slate-500 mt-1">Taxa de poupança: 0,0%</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Média Mensal de Receitas</p>
+        <p id="finKpiMediaReceitas" class="text-2xl font-bold text-emerald-600 mt-1">R$ 0,00</p>
+        <p id="finKpiMediaReceitasSub" class="text-xs text-slate-500 mt-1">Base: 0 mês(es) com entrada</p>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Média Mensal de Despesas</p>
+        <p id="finKpiMediaMensal" class="text-2xl font-bold text-slate-900 mt-1">R$ 0,00</p>
+        <p id="finKpiMediaSub" class="text-xs text-slate-500 mt-1">Base: 0 mês(es) com gastos</p>
+      </div>
+    </div>
+
+    <!-- Tabela de Balanço Mensal Consolidado (Jan a Dez + Acumulado) -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Balanço Mensal Consolidado</h2>
+          <p class="text-xs text-slate-500">
+            Clique em qualquer mês da tabela para filtrar ou desmarcar os lançamentos daquele mês específico.
+          </p>
+        </div>
+        <div id="finMonthlyBalanceBadge" class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+          Ano Selecionado: 2026
+        </div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 px-4">Mês</th>
+              <th class="py-3 px-4 text-right">Receitas (Entradas)</th>
+              <th class="py-3 px-4 text-right">Despesas (Saídas)</th>
+              <th class="py-3 px-4 text-right">Balanço do Mês</th>
+              <th class="py-3 px-4 text-right">Saldo Acumulado</th>
+              <th class="py-3 px-4 text-right">% Comprometido</th>
+              <th class="py-3 px-4 text-right">Em Aberto (Pendente)</th>
+            </tr>
+          </thead>
+          <tbody id="finMonthlyBalanceBody" class="divide-y divide-slate-100"></tbody>
+          <tfoot id="finMonthlyBalanceFoot" class="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900"></tfoot>
+        </table>
+      </div>
+    </div>
+
+    <!-- Gráficos Financeiros -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Receitas vs. Despesas por Mês (R$)</h3>
+        <div class="h-64">
+          <canvas id="chartFinRecDesp"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Despesas por Categoria (R$)</h3>
+        <div class="h-64 flex items-center justify-center">
+          <canvas id="chartFinCategorias"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+        <h3 class="text-sm font-semibold text-slate-700 mb-3">Despesas por Conta / Cartão (R$)</h3>
+        <div class="h-64">
+          <canvas id="chartFinContas"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Formulário de Lançamento Manual de Receita / Despesa -->
+    <div class="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-800">Lançar Receita ou Despesa (Conta Corrente / Pix / Boleto)</h2>
+          <p class="text-xs text-slate-500">Para compras parceladas ou detalhamento no crédito, utilize a aba <a href="cartao.html" class="text-blue-600 font-semibold hover:underline">Cartão de Crédito</a>.</p>
+        </div>
+        <button type="button" onclick="PageMensal.openImportModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+          🤖 Enviar PDF de extrato ou planilha Excel para a IA lançar &rarr;
+        </button>
+      </div>
+
+      <form id="formContaMensal" onsubmit="PageMensal.handleAddContaMensal(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-4 items-end">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Data</label>
+          <input type="date" id="finData" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Tipo</label>
+          <select id="finTipo" onchange="PageMensal.updateCategoriaOptions()" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="DESPESA">Despesa (-)</option>
+            <option value="RECEITA">Receita (+)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Categoria</label>
+          <select id="finCategoria" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+        </div>
+
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 mb-1">Descrição</label>
+          <input type="text" id="finDescricao" placeholder="Ex: Salário, Energia Elétrica, Supermercado..." required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Conta / Origem</label>
+          <input type="text" id="finContaCartao" list="finContasList" placeholder="Ex: Nubank" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <datalist id="finContasList">
+            <option value="Nubank"></option>
+            <option value="Itaú"></option>
+            <option value="Banco do Brasil"></option>
+            <option value="XP Investimentos"></option>
+            <option value="Inter"></option>
+            <option value="Pix / Conta Corrente"></option>
+            <option value="Dinheiro"></option>
+          </datalist>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Valor (R$)</label>
+          <input type="number" id="finValor" step="0.01" min="0.01" placeholder="150,00" required class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Status</label>
+          <select id="finStatus" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="PAGO">Pago</option>
+            <option value="PENDENTE">Pendente</option>
+          </select>
+        </div>
+
+        <div class="sm:col-span-2 lg:col-span-6">
+          <input type="text" id="finObs" placeholder="Observação opcional (ex: conta fixa, reembolso...)" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+
+        <div class="sm:col-span-2 lg:col-span-2">
+          <button type="submit" class="w-full py-2 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+            + Lançar Conta
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tabela Detalhada de Lançamentos Mensais -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="flex items-center gap-2">
+          <h3 class="text-base font-bold text-slate-800">Lançamentos do Período</h3>
+          <span id="finCountBadge" class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">0 itens</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="finFilterTipo" onchange="PageMensal.renderAll()" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs">
+            <option value="ALL">Receitas e Despesas</option>
+            <option value="DESPESA">Apenas Despesas</option>
+            <option value="RECEITA">Apenas Receitas</option>
+          </select>
+          <input type="text" id="finFilterSearch" oninput="PageMensal.renderAll()" placeholder="Buscar descrição ou categoria..." class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs" />
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 px-4">Data</th>
+              <th class="py-3 px-4">Tipo</th>
+              <th class="py-3 px-4">Categoria</th>
+              <th class="py-3 px-4">Descrição</th>
+              <th class="py-3 px-4">Conta / Cartão</th>
+              <th class="py-3 px-4 text-right">Valor</th>
+              <th class="py-3 px-4 text-center">Status</th>
+              <th class="py-3 px-4 text-center">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="finTransactionsBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <!-- =========================================================================
+       MODAL: IMPORTADOR INTELIGENTE DE CONTAS MENSAIS (EXCEL + IA GEMINI)
+       ========================================================================= -->
+  <div id="finImportModal" class="fixed inset-0 bg-slate-900/70 hidden items-center justify-center z-50 p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+        <div>
+          <h3 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span>🤖</span> Importar Extrato Bancário ou Planilha Excel (IA)
+          </h3>
+          <p class="text-xs text-slate-500 mt-1">
+            Envie o PDF do extrato bancário ou sua planilha <code>.xlsx</code> / <code>.xlsm</code>. A IA (<strong>Gemini</strong>) identifica receitas, despesas, datas e categorias automaticamente.
+          </p>
+        </div>
+        <button type="button" onclick="PageMensal.closeImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Coluna 1: Planilha Excel Direta (Sem API) -->
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/70 space-y-3 flex flex-col justify-between">
+          <div class="space-y-2">
+            <span class="text-xs font-bold uppercase tracking-wide text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">1. Excel Direto (Sem API)</span>
+            <h4 class="text-sm font-bold text-slate-800">Planilha Padronizada / Backup</h4>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              Leitura instantânea para planilhas com colunas <code>Data</code>, <code>Descrição</code> e <code>Valor</code>. Para layouts próprios com várias abas, use a <strong>IA ao lado</strong>.
+            </p>
+          </div>
+          <label class="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition cursor-pointer text-center">
+            📂 Ler .xlsx / .csv diretamente
+            <input type="file" id="finExcelInput" accept=".xlsx,.xlsm,.xls,.csv" class="hidden" onchange="PageMensal.handleDirectExcelUpload(event)" />
+          </label>
+        </div>
+
+        <!-- Coluna 2 e 3: IA Gemini -->
+        <div class="lg:col-span-2 border border-indigo-200 rounded-xl p-4 bg-indigo-50/40 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-bold uppercase tracking-wide text-indigo-700 bg-indigo-100 px-2.5 py-0.5 rounded-full">2. Análise Inteligente com IA (Gemini)</span>
+            <span class="text-[11px] text-indigo-700 font-medium">Lê PDFs, Planilhas (.xlsm/.xlsx) e Texto</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Chave API do Google AI Studio</label>
+              <div class="flex gap-1.5">
+                <input type="password" id="finGeminiApiKeyInput" placeholder="Cole sua chave AIzaSy..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                <button type="button" onclick="PageMensal.saveGeminiKey()" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium whitespace-nowrap">Salvar</button>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Conta de Origem (Opcional)</label>
+              <input type="text" id="finAiAccountHint" list="finContasList" placeholder="Ex: Nubank, Itaú, Banco do Brasil..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Arquivo (PDF Extrato, .xlsm, .xlsx, .csv)</label>
+              <input type="file" id="finAiFileInput" accept=".pdf,.xlsx,.xlsm,.xls,.csv,.txt" class="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-100 file:text-indigo-700 hover:file:bg-indigo-200" />
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">Ou cole linhas do extrato aqui</label>
+              <textarea id="finAiTextPrompt" rows="2" placeholder="Ex: 15/11 Pix Recebido R$ 1.200,00 | 20/11 Boleto Energia R$ 180,00..." class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+            </div>
+          </div>
+
+          <button type="button" id="btnRunFinAiExtract" onclick="PageMensal.runAiExtraction()" class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition flex items-center justify-center gap-2">
+            <span>✨</span> Analisar Extrato com IA e Categorizar
+          </button>
+        </div>
+      </div>
+
+      <div id="finImportStatusBanner" class="hidden rounded-lg px-4 py-2.5 text-xs font-medium"></div>
+
+      <!-- Tabela de Conferência -->
+      <div id="finStagingContainer" class="hidden border border-slate-200 rounded-xl overflow-hidden">
+        <div class="bg-slate-100 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h4 class="text-sm font-bold text-slate-800">Lançamentos Identificados para Conferência</h4>
+            <p id="finStagingSummaryText" class="text-xs text-slate-500">0 lançamentos encontrados.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="PageMensal.toggleAllStaging(true)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Marcar Todos</button>
+            <button type="button" onclick="PageMensal.toggleAllStaging(false)" class="px-2.5 py-1 rounded bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-50">Desmarcar Todos</button>
+            <button type="button" onclick="PageMensal.confirmStagingImport()" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm">✅ Confirmar e Lançar nas Contas</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-80">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="sticky top-0 bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th class="py-2.5 px-3 text-center">Importar</th>
+                <th class="py-2.5 px-3">Tipo</th>
+                <th class="py-2.5 px-3">Data</th>
+                <th class="py-2.5 px-3">Categoria</th>
+                <th class="py-2.5 px-3">Descrição (Editável)</th>
+                <th class="py-2.5 px-3">Conta</th>
+                <th class="py-2.5 px-3 text-right">Valor</th>
+                <th class="py-2.5 px-3">Status</th>
+              </tr>
+            </thead>
+            <tbody id="finStagingTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts Compartilhados + Controlador Exclusivo Controle Mensal -->
+  <script src="js/core.js"></script>
+  <script src="js/layout.js"></script>
+  <script src="js/quotes.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/page-mensal.js"></script>
+</body>
+</html>
