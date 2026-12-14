@@ -32,9 +32,52 @@ window.AppSync = (() => {
     });
   }
 
-  function hasUnsyncedItems(localList, sheetList) {
-    const sheetIds = new Set((sheetList || []).map(item => String(item.id)));
-    return (localList || []).some(item => !sheetIds.has(String(item.id)));
+  function canonicalRecordSignature(item) {
+    if (!item || typeof item !== 'object') return '';
+    const keys = Object.keys(item).sort();
+    const norm = {};
+    keys.forEach(k => {
+      const v = item[k];
+      if (v === null || v === undefined || v === '') return;
+      if (typeof v === 'number') {
+        norm[k] = Number(v.toFixed(6));
+      } else if (typeof v === 'boolean') {
+        norm[k] = v;
+      } else {
+        const s = String(v).trim();
+        if (s !== '') norm[k] = s;
+      }
+    });
+    return JSON.stringify(norm);
+  }
+
+  /**
+   * Verifica se há registros novos OU registros existentes modificados localmente
+   * em relação ao que veio do Google Sheets.
+   */
+  function hasLocalChanges(localList, sheetList) {
+    const sheetMap = new Map();
+    (sheetList || []).forEach(item => {
+      const id = String(item.id || '').trim();
+      if (id) sheetMap.set(id, canonicalRecordSignature(item));
+    });
+
+    return (localList || []).some(item => {
+      const id = String(item.id || '').trim();
+      if (!id) return false;
+      if (!sheetMap.has(id)) return true;
+      return sheetMap.get(id) !== canonicalRecordSignature(item);
+    });
+  }
+
+  function hasObjectMapChanges(localMap, sheetMap) {
+    const loc = localMap && typeof localMap === 'object' ? localMap : {};
+    const sht = sheetMap && typeof sheetMap === 'object' ? sheetMap : {};
+    return Object.entries(loc).some(([k, v]) => {
+      const cleanLocal = String(v || '').trim();
+      const cleanSheet = String(sht[k] || '').trim();
+      return cleanLocal !== '' && cleanLocal !== cleanSheet;
+    });
   }
 
   async function syncWithGoogleSheets(mode = 'merge', forcePushMeta = false) {
@@ -63,19 +106,19 @@ window.AppSync = (() => {
       const getData = await getRes.json();
       if (getData.status !== 'ok') throw new Error(getData.message || 'Erro ao ler dados do Google Sheets');
 
-      if (getData.version !== 'v9') {
+      if (getData.version !== 'v10') {
         alert(
           'Aviso: Seu Google Apps Script ainda está na versão ' + (getData.version || 'anterior') +
-          '.\n\nAtualize o Code.gs para v9 e publique uma Nova versão (Implantar > Gerenciar implantações) para sincronizar Cartão, Dólar e Renda Fixa.'
+          '.\n\nAtualize o Code.gs para v10 e publique uma Nova versão (Implantar > Gerenciar implantações) para sincronizar Objetivos, Renda Fixa (resgates/impostos) e Dólar.'
         );
       }
 
       const deletedSet = new Set((state.deletedIds || []).map(String));
 
-      const sheetOp    = Array.isArray(getData.operacoes)        ? getData.operacoes        : [];
-      const sheetPr    = Array.isArray(getData.proventos)        ? getData.proventos        : [];
-      const sheetCt    = Array.isArray(getData.contasMensais)    ? getData.contasMensais    : [];
-      const sheetCc    = Array.isArray(getData.cartaoCredito)    ? getData.cartaoCredito    : [];
+      const sheetOp     = Array.isArray(getData.operacoes)        ? getData.operacoes        : [];
+      const sheetPr     = Array.isArray(getData.proventos)        ? getData.proventos        : [];
+      const sheetCt     = Array.isArray(getData.contasMensais)    ? getData.contasMensais    : [];
+      const sheetCc     = Array.isArray(getData.cartaoCredito)    ? getData.cartaoCredito    : [];
       const sheetUsd    = Array.isArray(getData.investimentosUsd) ? getData.investimentosUsd : [];
       const sheetUsdPr  = Array.isArray(getData.usdProventos)     ? getData.usdProventos     : [];
       const sheetConv   = Array.isArray(getData.conversoesUsd)    ? getData.conversoesUsd    : [];
@@ -88,27 +131,20 @@ window.AppSync = (() => {
         ? getData.usdAtivoObjetivos
         : {};
 
-      const hasUnsyncedB3Obj = Object.entries(state.b3AtivoObjetivos || {}).some(
-        ([tk, objId]) => String(sheetB3Obj[tk] || '') !== String(objId || '')
-      );
-      const hasUnsyncedUsdObj = Object.entries(state.usdAtivoObjetivos || {}).some(
-        ([tk, objId]) => String(sheetUsdObj[tk] || '') !== String(objId || '')
-      );
-
       const needsPush =
         forcePushMeta ||
         deletedSet.size > 0 ||
-        hasUnsyncedItems(state.operacoes, sheetOp) ||
-        hasUnsyncedItems(state.proventos, sheetPr) ||
-        hasUnsyncedItems(state.contasMensais, sheetCt) ||
-        hasUnsyncedItems(state.cartaoCredito, sheetCc) ||
-        hasUnsyncedItems(state.investimentosUsd, sheetUsd) ||
-        hasUnsyncedItems(state.usdProventos, sheetUsdPr) ||
-        hasUnsyncedItems(state.conversoesUsd, sheetConv) ||
-        hasUnsyncedItems(state.rendaFixa, sheetRf) ||
-        hasUnsyncedItems(state.objetivos, sheetObj) ||
-        hasUnsyncedB3Obj ||
-        hasUnsyncedUsdObj;
+        hasLocalChanges(state.operacoes, sheetOp) ||
+        hasLocalChanges(state.proventos, sheetPr) ||
+        hasLocalChanges(state.contasMensais, sheetCt) ||
+        hasLocalChanges(state.cartaoCredito, sheetCc) ||
+        hasLocalChanges(state.investimentosUsd, sheetUsd) ||
+        hasLocalChanges(state.usdProventos, sheetUsdPr) ||
+        hasLocalChanges(state.conversoesUsd, sheetConv) ||
+        hasLocalChanges(state.rendaFixa, sheetRf) ||
+        hasLocalChanges(state.objetivos, sheetObj) ||
+        hasObjectMapChanges(state.b3AtivoObjetivos, sheetB3Obj) ||
+        hasObjectMapChanges(state.usdAtivoObjetivos, sheetUsdObj);
 
       state.operacoes         = mergeRecordsById(sheetOp,    state.operacoes,        deletedSet);
       state.proventos         = mergeRecordsById(sheetPr,    state.proventos,        deletedSet);
@@ -136,7 +172,10 @@ window.AppSync = (() => {
         ].filter(Boolean)));
 
         const usdTickers = Array.from(new Set(
-          state.investimentosUsd.map(u => u.ticker).filter(Boolean)
+          state.investimentosUsd
+            .filter(u => u.classeAtivo !== 'RENDA_FIXA_USD')
+            .map(u => u.ticker)
+            .filter(Boolean)
         ));
 
         const postRes = await fetch(url, {

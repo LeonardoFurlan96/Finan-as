@@ -100,7 +100,7 @@ window.AppLayout = (() => {
       <div id="configModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-50 p-4">
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
           <div class="flex items-center justify-between">
-            <h3 class="text-lg font-bold text-slate-900">Conectar ao Google Planilhas (v9)</h3>
+            <h3 class="text-lg font-bold text-slate-900">Conectar ao Google Planilhas (v10)</h3>
             <button type="button" onclick="AppLayout.closeConfigModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
           </div>
 
