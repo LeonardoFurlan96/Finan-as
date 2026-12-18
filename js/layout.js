@@ -22,15 +22,20 @@ window.AppLayout = (() => {
 
     const { URL_KEY, TOKEN_KEY, state } = window.AppCore;
     const hasConfig = Boolean(AppCore.safeStorageGet(URL_KEY) && AppCore.safeStorageGet(TOKEN_KEY));
+    const hasPending = Boolean(window.AppSync && typeof AppSync.hasPendingLocalChanges === 'function' && AppSync.hasPendingLocalChanges());
 
-    if (hasConfig) {
-      updateSyncBadge('connected', 'Conectado ao Sheets');
-    } else {
+    if (!hasConfig) {
       updateSyncBadge('disconnected', 'Não conectado ao Sheets');
+    } else if (hasPending) {
+      updateSyncBadge('pending', 'Alterações pendentes (manual)');
+    } else {
+      updateSyncBadge('connected', 'Conectado (sincronismo manual)');
     }
 
-    if (state.lastSync) {
-      setLastSyncText(`Última sincronização: ${new Date(state.lastSync).toLocaleString('pt-BR')}`);
+    if (hasPending) {
+      setLastSyncText('Há alterações locais não enviadas. Clique em "Sincronizar Agora" para validar e gravar na planilha.');
+    } else if (state.lastSync) {
+      setLastSyncText(`Última sincronização: ${new Date(state.lastSync).toLocaleString('pt-BR')} (modo manual)`);
     }
   }
 
@@ -64,12 +69,12 @@ window.AppLayout = (() => {
               </span>
             </div>
             <p id="lastSyncText" class="text-xs text-slate-400 mt-1">
-              Dados salvos localmente no navegador. Conecte ao Google Sheets para sincronizar.
+              Dados salvos localmente no navegador. Sincronismo manual com Google Sheets.
             </p>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
-            <button type="button" onclick="window.AppSync && AppSync.syncWithGoogleSheets('merge')" id="btnSyncNow"
+            <button type="button" onclick="window.AppSync && AppSync.syncWithGoogleSheets('manual')" id="btnSyncNow"
               class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold transition flex items-center gap-1.5 shadow-sm">
               <span>🔄</span> Sincronizar Agora
             </button>
@@ -100,12 +105,12 @@ window.AppLayout = (() => {
       <div id="configModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center z-50 p-4">
         <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl space-y-4">
           <div class="flex items-center justify-between">
-            <h3 class="text-lg font-bold text-slate-900">Conectar ao Google Planilhas (v10)</h3>
+            <h3 class="text-lg font-bold text-slate-900">Conectar ao Google Planilhas (v11)</h3>
             <button type="button" onclick="AppLayout.closeConfigModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold">&times;</button>
           </div>
 
           <p class="text-xs text-slate-600 leading-relaxed">
-            Informe a <strong>URL do app da Web</strong> (termina em <code>/exec</code>) e a <strong>Senha / Token</strong> configurada na variável <code>SENHA_SECRETA</code> do seu Google Apps Script.
+            Informe a <strong>URL do app da Web</strong> (termina em <code>/exec</code>) e a <strong>Senha / Token</strong> configurada na variável <code>SENHA_SECRETA</code> do seu Google Apps Script (v11). A sincronização ocorrerá somente ao clicar em <strong>Sincronizar Agora</strong>.
           </p>
 
           <div>
@@ -148,6 +153,7 @@ window.AppLayout = (() => {
     if (status === 'connected') badge.className += 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
     else if (status === 'syncing') badge.className += 'bg-blue-500/20 text-blue-300 border-blue-500/30';
     else if (status === 'error') badge.className += 'bg-rose-500/20 text-rose-300 border-rose-500/30';
+    else if (status === 'pending') badge.className += 'bg-amber-500/25 text-amber-200 border-amber-400/50';
     else badge.className += 'bg-amber-500/20 text-amber-300 border-amber-500/30';
   }
 
@@ -189,7 +195,7 @@ window.AppLayout = (() => {
 
   function saveConfigAndSync() {
     const { URL_KEY, TOKEN_KEY, safeStorageSet } = window.AppCore;
-    const url = document.getElementById('sheetsWebAppUrlInput').value.trim();
+    const url = document.getElementById('sheetsWebAppUrlInput').value.trim().replace(/\s+/g, '');
     const token = document.getElementById('sheetsSecretTokenInput').value.trim();
 
     if (!url || !url.startsWith('https://script.google.com/')) {
@@ -204,7 +210,7 @@ window.AppLayout = (() => {
     safeStorageSet(URL_KEY, url);
     safeStorageSet(TOKEN_KEY, token);
     closeConfigModal();
-    if (window.AppSync) AppSync.syncWithGoogleSheets('merge');
+    if (window.AppSync) AppSync.syncWithGoogleSheets('manual');
   }
 
   function disconnectGoogleSheets() {
