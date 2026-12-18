@@ -1,15 +1,15 @@
 /**
  * ============================================================================
- * GESTÃO PATRIMONIAL & FINANCEIRA — GOOGLE APPS SCRIPT (BACKEND v10)
+ * GESTÃO PATRIMONIAL & FINANCEIRA — GOOGLE APPS SCRIPT (BACKEND v11)
  * ============================================================================
- * Compatível com:
- *  - Fluxo Mensal (ContasMensais)
- *  - Cartões de Crédito (CartaoCredito)
- *  - Renda Fixa (RendaFixa — com impostos, valorLiquido e resgateLiquidado)
- *  - Ações B3 (Operacoes, Proventos)
- *  - Dólar / Internacional (InvestimentosUSD, UsdProventos, ConversoesUSD)
- *  - Objetivos Financeiros (Objetivos + vínculos B3/USD em Configuracoes)
- *  - Cotações automáticas via GOOGLEFINANCE (Cotacoes)
+ * Correções v11:
+ *  - Protege colunas de data, mês/ano (mesPrimeiraFatura) e taxas como TEXTO ('@'),
+ *    impedindo o Google Sheets de converter "2026-12" em objeto Date.
+ *  - Recupera automaticamente registros já corrompidos ("Tue Dec 01 2026...").
+ *  - Verifica retorno de lock.tryLock() evitando sobrescrita simultânea.
+ *  - Somente reescreve abas e configurações que realmente tiveram alterações
+ *    (dirtyCollections / deltas / deletedIds) — nunca zera abas intactas.
+ *  - Retorna relatório de integridade de todas as abas em leitura e escrita.
  *
  * COMO IMPLANTAR / ATUALIZAR:
  *  1. Defina sua senha na constante SENHA_SECRETA abaixo (mesma configurada no app).
@@ -19,7 +19,7 @@
  * ============================================================================
  */
 
-const VERSION = 'v10';
+const VERSION = 'v11';
 const SENHA_SECRETA = 'SUA_SENHA_AQUI'; // <-- Substitua pela mesma senha configurada no painel do sistema
 
 const SHEETS_SCHEMA = {
@@ -62,8 +62,28 @@ const SHEETS_SCHEMA = {
   ]
 };
 
+const COLLECTIONS_DEF = [
+  { key: 'operacoes',        sheet: 'Operacoes' },
+  { key: 'proventos',        sheet: 'Proventos' },
+  { key: 'contasMensais',    sheet: 'ContasMensais' },
+  { key: 'cartaoCredito',    sheet: 'CartaoCredito' },
+  { key: 'investimentosUsd', sheet: 'InvestimentosUSD' },
+  { key: 'usdProventos',     sheet: 'UsdProventos' },
+  { key: 'conversoesUsd',    sheet: 'ConversoesUSD' },
+  { key: 'rendaFixa',        sheet: 'RendaFixa' },
+  { key: 'objetivos',        sheet: 'Objetivos' }
+];
+
 const DATE_FIELDS = new Set([
   'data', 'dataAplicacao', 'vencimento', 'dataCompra', 'dataAlvo'
+]);
+
+const YEAR_MONTH_FIELDS = new Set([
+  'mesPrimeiraFatura'
+]);
+
+const TEXT_FIELDS = new Set([
+  'id', 'mesPrimeiraFatura', 'taxaContratada', 'taxaRendimento'
 ]);
 
 const NUMERIC_FIELDS = new Set([
@@ -76,6 +96,11 @@ const NUMERIC_FIELDS = new Set([
 const BOOLEAN_FIELDS = new Set([
   'resgateLiquidado'
 ]);
+
+const MONTH_NAME_MAP = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+};
 
 function jsonResponse(payload) {
   return ContentService
@@ -98,27 +123,68 @@ function formatDateIso(val, tz) {
     return Utilities.formatDate(val, tz || 'America/Sao_Paulo', 'yyyy-MM-dd');
   }
   const s = String(val).trim();
-  const isoMatch = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) return isoMatch[1];
+  if (!s) return '';
+  const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return isoMatch[1] + '-' + isoMatch[2] + '-' + isoMatch[3];
   const brMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (brMatch) {
     return brMatch[3] + '-' + ('0' + brMatch[2]).slice(-2) + '-' + ('0' + brMatch[1]).slice(-2);
+  }
+  const jsDate = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+  if (jsDate) {
+    const mm = MONTH_NAME_MAP[jsDate[1].toLowerCase()];
+    if (mm) return jsDate[3] + '-' + mm + '-' + ('0' + jsDate[2]).slice(-2);
+  }
+  return s;
+}
+
+function formatYearMonth(val, tz) {
+  if (val === null || val === undefined || val === '') return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, tz || 'America/Sao_Paulo', 'yyyy-MM');
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  const ymMatch = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?(?:[T\s].*)?$/);
+  if (ymMatch) {
+    return ymMatch[1] + '-' + ('0' + ymMatch[2]).slice(-2);
+  }
+  const brFull = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (brFull) {
+    return brFull[3] + '-' + ('0' + brFull[2]).slice(-2);
+  }
+  const brYm = s.match(/^(\d{1,2})\/(\d{4})$/);
+  if (brYm) {
+    return brYm[2] + '-' + ('0' + brYm[1]).slice(-2);
+  }
+  const jsDate = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+\d{1,2}\s+(\d{4})/);
+  if (jsDate) {
+    const mm = MONTH_NAME_MAP[jsDate[1].toLowerCase()];
+    if (mm) return jsDate[2] + '-' + mm;
   }
   return s;
 }
 
 function parseNumberSafe(val) {
-  if (typeof val === 'number') return isNaN(val) ? 0 : val;
+  if (typeof val === 'number') return isFinite(val) ? val : 0;
   if (val === null || val === undefined || val === '') return 0;
   let s = String(val).replace(/[R$US$\s]/g, '').trim();
   if (!s || s === '-') return 0;
-  if (s.indexOf(',') !== -1 && s.indexOf('.') !== -1) {
-    s = s.replace(/\./g, '').replace(',', '.');
-  } else if (s.indexOf(',') !== -1) {
+
+  const hasComma = s.indexOf(',') !== -1;
+  const hasDot = s.indexOf('.') !== -1;
+  if (hasComma && hasDot) {
+    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+      s = s.replace(/\./g, '').replace(',', '.');
+    } else {
+      s = s.replace(/,/g, '');
+    }
+  } else if (hasComma) {
     s = s.replace(',', '.');
   }
+
   const n = Number(s);
-  return isNaN(n) ? 0 : n;
+  return isFinite(n) ? n : 0;
 }
 
 function parseBooleanSafe(val) {
@@ -128,11 +194,6 @@ function parseBooleanSafe(val) {
   return s === 'TRUE' || s === 'SIM' || s === '1' || s === 'YES';
 }
 
-/**
- * Garante que a aba existe e possui todas as colunas esperadas no cabeçalho.
- * Se a aba já existir com colunas antigas, adiciona apenas as colunas faltantes
- * sem apagar nenhum dado existente.
- */
 function ensureSheetSchema(ss, sheetName) {
   const expectedHeaders = SHEETS_SCHEMA[sheetName];
   let sheet = ss.getSheetByName(sheetName);
@@ -165,24 +226,27 @@ function ensureSheetSchema(ss, sheetName) {
   return sheet;
 }
 
-/**
- * Lê os registros de uma aba mapeando cada coluna pelo nome do cabeçalho.
- * Inclui retrocompatibilidade automática para abas legadas (ex.: InvestimentosUSD).
- */
-function readSheetRecords(ss, sheetName) {
+function readSheetRecordsWithReport(ss, sheetName) {
   const sheet = ensureSheetSchema(ss, sheetName);
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
-  if (lastRow < 2 || lastCol < 1) return [];
+  if (lastRow < 2 || lastCol < 1) {
+    return { records: [], warnings: [], rawRowCount: 0, skippedWithoutId: 0 };
+  }
 
   const tz = ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo';
   const values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   const headers = values[0].map(h => String(h || '').trim());
+  const expectedHeaders = SHEETS_SCHEMA[sheetName];
   const records = [];
+  const warnings = [];
+  let rawRowCount = 0;
+  let skippedWithoutId = 0;
 
   for (let r = 1; r < values.length; r++) {
     const row = values[r];
     if (row.every(cell => cell === '' || cell === null || cell === undefined)) continue;
+    rawRowCount++;
 
     const rawObj = {};
     for (let c = 0; c < headers.length; c++) {
@@ -191,7 +255,6 @@ function readSheetRecords(ss, sheetName) {
       rawObj[key] = row[c];
     }
 
-    // Retrocompatibilidade para linhas antigas da aba InvestimentosUSD
     if (sheetName === 'InvestimentosUSD') {
       if ((rawObj.preco === '' || rawObj.preco === undefined || rawObj.preco === null) && rawObj.precoUsd !== undefined) {
         rawObj.preco = rawObj.precoUsd;
@@ -203,14 +266,14 @@ function readSheetRecords(ss, sheetName) {
       if (!rawObj.nomeAtivo && rawObj.ticker) rawObj.nomeAtivo = String(rawObj.ticker).trim();
     }
 
-    // Normaliza conforme o schema oficial da aba
-    const expectedHeaders = SHEETS_SCHEMA[sheetName];
     const cleanObj = {};
     for (let i = 0; i < expectedHeaders.length; i++) {
       const field = expectedHeaders[i];
       const val = rawObj[field];
 
-      if (DATE_FIELDS.has(field)) {
+      if (YEAR_MONTH_FIELDS.has(field)) {
+        cleanObj[field] = formatYearMonth(val, tz);
+      } else if (DATE_FIELDS.has(field)) {
         cleanObj[field] = formatDateIso(val, tz);
       } else if (NUMERIC_FIELDS.has(field)) {
         cleanObj[field] = parseNumberSafe(val);
@@ -221,7 +284,13 @@ function readSheetRecords(ss, sheetName) {
       }
     }
 
-    // Garante consistência de valorLiquido em RendaFixa para linhas migradas sem valorLiquido preenchido
+    if (sheetName === 'CartaoCredito') {
+      if (cleanObj.mesPrimeiraFatura && !/^\d{4}-\d{2}$/.test(cleanObj.mesPrimeiraFatura)) {
+        warnings.push('CartaoCredito linha ' + (r + 1) + ': mesPrimeiraFatura inválido (' + cleanObj.mesPrimeiraFatura + ').');
+      }
+      if (cleanObj.parcelas < 1) cleanObj.parcelas = 1;
+    }
+
     if (sheetName === 'RendaFixa') {
       if (!cleanObj.objetivo) cleanObj.objetivo = 'GERAL';
       const bruto = cleanObj.valorAtualBruto > 0 ? cleanObj.valorAtualBruto : cleanObj.valorAplicado;
@@ -232,33 +301,50 @@ function readSheetRecords(ss, sheetName) {
 
     if (cleanObj.id) {
       records.push(cleanObj);
+    } else {
+      skippedWithoutId++;
     }
   }
 
-  return records;
+  if (skippedWithoutId > 0) {
+    warnings.push(sheetName + ': ' + skippedWithoutId + ' linha(s) ignorada(s) por falta de ID.');
+  }
+
+  return { records, warnings, rawRowCount, skippedWithoutId };
 }
 
-/**
- * Sobrescreve os dados de uma aba usando o cabeçalho canônico oficial.
- */
+function readSheetRecords(ss, sheetName) {
+  return readSheetRecordsWithReport(ss, sheetName).records;
+}
+
 function writeSheetRecords(ss, sheetName, records) {
   const sheet = ensureSheetSchema(ss, sheetName);
   const expectedHeaders = SHEETS_SCHEMA[sheetName];
-  const currentLastCol = Math.max(sheet.getLastColumn(), expectedHeaders.length);
+  const tz = ss.getSpreadsheetTimeZone() || 'America/Sao_Paulo';
+  const prevLastRow = sheet.getLastRow();
+  const prevLastCol = Math.max(sheet.getLastColumn(), expectedHeaders.length);
 
-  // Limpa conteúdo antigo para evitar sobra de colunas legadas fora de ordem
-  sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), currentLastCol).clearContent();
   sheet.getRange(1, 1, 1, expectedHeaders.length).setValues([expectedHeaders]);
   sheet.getRange(1, 1, 1, expectedHeaders.length).setFontWeight('bold');
   sheet.setFrozenRows(1);
+
+  if (prevLastRow > 1) {
+    sheet.getRange(2, 1, prevLastRow - 1, prevLastCol).clearContent();
+  }
+  if (prevLastCol > expectedHeaders.length) {
+    sheet.getRange(1, expectedHeaders.length + 1, 1, prevLastCol - expectedHeaders.length).clearContent();
+  }
 
   if (!Array.isArray(records) || records.length === 0) return;
 
   const rows = records.map(item => {
     return expectedHeaders.map(field => {
       const val = item[field];
+      if (YEAR_MONTH_FIELDS.has(field)) {
+        return formatYearMonth(val, tz);
+      }
       if (DATE_FIELDS.has(field)) {
-        return formatDateIso(val, 'America/Sao_Paulo');
+        return formatDateIso(val, tz);
       }
       if (NUMERIC_FIELDS.has(field)) {
         return parseNumberSafe(val);
@@ -268,6 +354,13 @@ function writeSheetRecords(ss, sheetName, records) {
       }
       return val === null || val === undefined ? '' : String(val);
     });
+  });
+
+  // Força formato de texto simples ANTES de setValues() para impedir conversão automática em Date/%
+  expectedHeaders.forEach((field, idx) => {
+    if (TEXT_FIELDS.has(field) || DATE_FIELDS.has(field) || YEAR_MONTH_FIELDS.has(field)) {
+      sheet.getRange(2, idx + 1, rows.length, 1).setNumberFormat('@');
+    }
   });
 
   sheet.getRange(2, 1, rows.length, expectedHeaders.length).setValues(rows);
@@ -304,6 +397,7 @@ function writeConfigMap(ss, configObj) {
 
   if (entries.length === 0) return;
   const rows = entries.map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]);
+  sheet.getRange(2, 1, rows.length, 2).setNumberFormat('@');
   sheet.getRange(2, 1, rows.length, 2).setValues(rows);
 }
 
@@ -331,10 +425,6 @@ function readCotacoes(ss) {
 function updateCotacoesSheet(ss, b3Tickers, usdTickers) {
   const sheet = ensureSheetSchema(ss, 'Cotacoes');
   const existing = readCotacoes(ss);
-  const existingMap = {};
-  existing.forEach(item => {
-    existingMap[item.ticker] = item;
-  });
 
   const rows = [
     [
@@ -374,14 +464,12 @@ function updateCotacoesSheet(ss, b3Tickers, usdTickers) {
     ]);
   });
 
-  // Preserva eventuais tickers adicionais que já existiam na aba Cotacoes
   existing.forEach(item => {
     if (!seen[item.ticker]) {
       seen[item.ticker] = true;
-      const mkt = item.mercado || 'B3';
       rows.push([
         item.ticker,
-        mkt,
+        item.mercado || 'B3',
         '=IFERROR(GOOGLEFINANCE("' + item.ticker + '"), 0)',
         '=IFERROR(GOOGLEFINANCE("' + item.ticker + '", "changepct"), 0)',
         '=IFERROR(GOOGLEFINANCE("' + item.ticker + '", "name"), "' + item.ticker + '")'
@@ -402,35 +490,62 @@ function updateCotacoesSheet(ss, b3Tickers, usdTickers) {
 
 function mergeServerAndClient(serverList, clientList, deletedSet) {
   const map = {};
+  let removedCount = 0;
+
   (serverList || []).forEach(item => {
     const id = String(item.id || '').trim();
-    if (id && !deletedSet.has(id)) {
-      map[id] = item;
+    if (!id) return;
+    if (deletedSet.has(id)) {
+      removedCount++;
+      return;
     }
+    map[id] = item;
   });
+
   (clientList || []).forEach(item => {
     const id = String(item.id || '').trim();
-    if (id && !deletedSet.has(id)) {
-      map[id] = item; // Dados enviados pelo cliente sobrescrevem edições do mesmo ID
-    }
+    if (!id || deletedSet.has(id)) return;
+    map[id] = item;
   });
-  return Object.keys(map).map(k => map[k]);
+
+  return {
+    merged: Object.keys(map).map(k => map[k]),
+    removedCount: removedCount
+  };
 }
 
-function buildFullStatePayload(ss) {
+function buildFullStatePayload(ss, extraMeta) {
   const cfg = readConfigMap(ss);
+  const counts = {};
+  const warnings = [];
+  const data = {};
+
+  COLLECTIONS_DEF.forEach(col => {
+    const rep = readSheetRecordsWithReport(ss, col.sheet);
+    data[col.key] = rep.records;
+    counts[col.key] = rep.records.length;
+    rep.warnings.forEach(w => warnings.push(w));
+  });
+
   return {
     status: 'ok',
     version: VERSION,
-    operacoes: readSheetRecords(ss, 'Operacoes'),
-    proventos: readSheetRecords(ss, 'Proventos'),
-    contasMensais: readSheetRecords(ss, 'ContasMensais'),
-    cartaoCredito: readSheetRecords(ss, 'CartaoCredito'),
-    investimentosUsd: readSheetRecords(ss, 'InvestimentosUSD'),
-    usdProventos: readSheetRecords(ss, 'UsdProventos'),
-    conversoesUsd: readSheetRecords(ss, 'ConversoesUSD'),
-    rendaFixa: readSheetRecords(ss, 'RendaFixa'),
-    objetivos: readSheetRecords(ss, 'Objetivos'),
+    mode: (extraMeta && extraMeta.mode) ? extraMeta.mode : 'read',
+    writtenSheets: (extraMeta && Array.isArray(extraMeta.writtenSheets)) ? extraMeta.writtenSheets : [],
+    integrityReport: {
+      counts: counts,
+      warnings: warnings,
+      checkedAt: new Date().toISOString()
+    },
+    operacoes: data.operacoes,
+    proventos: data.proventos,
+    contasMensais: data.contasMensais,
+    cartaoCredito: data.cartaoCredito,
+    investimentosUsd: data.investimentosUsd,
+    usdProventos: data.usdProventos,
+    conversoesUsd: data.conversoesUsd,
+    rendaFixa: data.rendaFixa,
+    objetivos: data.objetivos,
     metaFaculdade: cfg.metaFaculdade || null,
     b3AtivoObjetivos: cfg.b3AtivoObjetivos || {},
     usdAtivoObjetivos: cfg.usdAtivoObjetivos || {},
@@ -444,11 +559,10 @@ function doGet(e) {
     authorize(token);
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
-    // Garante que todas as abas e colunas novas existam mesmo em uma leitura simples
     Object.keys(SHEETS_SCHEMA).forEach(name => ensureSheetSchema(ss, name));
     SpreadsheetApp.flush();
 
-    return jsonResponse(buildFullStatePayload(ss));
+    return jsonResponse(buildFullStatePayload(ss, { mode: 'read', writtenSheets: [] }));
   } catch (err) {
     return jsonResponse({
       status: 'error',
@@ -460,8 +574,12 @@ function doGet(e) {
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
+  let hasLock = false;
   try {
-    lock.tryLock(15000);
+    hasLock = lock.tryLock(25000);
+    if (!hasLock) {
+      throw new Error('Planilha ocupada por outra operação. Aguarde alguns segundos e clique em Sincronizar novamente.');
+    }
 
     const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     const body = JSON.parse(rawBody);
@@ -471,44 +589,56 @@ function doPost(e) {
     Object.keys(SHEETS_SCHEMA).forEach(name => ensureSheetSchema(ss, name));
 
     const deletedSet = new Set((Array.isArray(body.deletedIds) ? body.deletedIds : []).map(String));
+    const dirtySet = new Set((Array.isArray(body.dirtyCollections) ? body.dirtyCollections : []).map(String));
+    const writtenSheets = [];
 
-    const collections = [
-      { key: 'operacoes',        sheet: 'Operacoes' },
-      { key: 'proventos',        sheet: 'Proventos' },
-      { key: 'contasMensais',    sheet: 'ContasMensais' },
-      { key: 'cartaoCredito',    sheet: 'CartaoCredito' },
-      { key: 'investimentosUsd', sheet: 'InvestimentosUSD' },
-      { key: 'usdProventos',     sheet: 'UsdProventos' },
-      { key: 'conversoesUsd',    sheet: 'ConversoesUSD' },
-      { key: 'rendaFixa',        sheet: 'RendaFixa' },
-      { key: 'objetivos',        sheet: 'Objetivos' }
-    ];
-
-    collections.forEach(col => {
-      const serverRecords = readSheetRecords(ss, col.sheet);
+    // Escreve SOMENTE nas abas com registros enviados, exclusões reais ou marcadas como alteradas
+    COLLECTIONS_DEF.forEach(col => {
       const clientRecords = Array.isArray(body[col.key]) ? body[col.key] : [];
-      const merged = mergeServerAndClient(serverRecords, clientRecords, deletedSet);
+      const serverRecords = readSheetRecords(ss, col.sheet);
+      const { merged, removedCount } = mergeServerAndClient(serverRecords, clientRecords, deletedSet);
+
+      const shouldWrite = clientRecords.length > 0 || removedCount > 0 || dirtySet.has(col.key);
+      if (!shouldWrite) return;
+
+      // Trava anti-perda acidental: impede zerar aba populada se não houver exclusão explícita
+      if (serverRecords.length > 0 && merged.length === 0 && removedCount === 0) {
+        throw new Error('Trava de segurança acionada na aba ' + col.sheet + ': tentativa de apagar todos os registros sem exclusão explícita.');
+      }
+
       writeSheetRecords(ss, col.sheet, merged);
+      writtenSheets.push(col.sheet);
     });
 
-    // Atualiza Configuracoes (metaFaculdade, b3AtivoObjetivos, usdAtivoObjetivos)
-    const currentCfg = readConfigMap(ss);
-    if (body.metaFaculdade && typeof body.metaFaculdade === 'object') {
-      currentCfg.metaFaculdade = body.metaFaculdade;
-    }
-    if (body.b3AtivoObjetivos && typeof body.b3AtivoObjetivos === 'object') {
-      currentCfg.b3AtivoObjetivos = body.b3AtivoObjetivos;
-    }
-    if (body.usdAtivoObjetivos && typeof body.usdAtivoObjetivos === 'object') {
-      currentCfg.usdAtivoObjetivos = body.usdAtivoObjetivos;
-    }
-    writeConfigMap(ss, currentCfg);
+    // Atualiza Configuracoes somente para as chaves efetivamente enviadas pelo cliente
+    const hasMeta = Object.prototype.hasOwnProperty.call(body, 'metaFaculdade') && body.metaFaculdade && typeof body.metaFaculdade === 'object';
+    const hasB3Obj = Object.prototype.hasOwnProperty.call(body, 'b3AtivoObjetivos') && body.b3AtivoObjetivos && typeof body.b3AtivoObjetivos === 'object';
+    const hasUsdObj = Object.prototype.hasOwnProperty.call(body, 'usdAtivoObjetivos') && body.usdAtivoObjetivos && typeof body.usdAtivoObjetivos === 'object';
 
-    // Atualiza fórmulas de cotações
-    updateCotacoesSheet(ss, body.b3Tickers || [], body.usdTickers || []);
+    if (hasMeta || hasB3Obj || hasUsdObj) {
+      const currentCfg = readConfigMap(ss);
+      if (hasMeta) currentCfg.metaFaculdade = body.metaFaculdade;
+      if (hasB3Obj) currentCfg.b3AtivoObjetivos = body.b3AtivoObjetivos;
+      if (hasUsdObj) currentCfg.usdAtivoObjetivos = body.usdAtivoObjetivos;
+      writeConfigMap(ss, currentCfg);
+      writtenSheets.push('Configuracoes');
+    }
+
+    // Atualiza fórmulas de cotações somente se abas de renda variável foram alteradas ou solicitado explicitamente
+    const touchedTickers =
+      writtenSheets.indexOf('Operacoes') !== -1 ||
+      writtenSheets.indexOf('Proventos') !== -1 ||
+      writtenSheets.indexOf('InvestimentosUSD') !== -1 ||
+      writtenSheets.indexOf('UsdProventos') !== -1 ||
+      body.updateCotacoes === true;
+
+    if (touchedTickers && (Array.isArray(body.b3Tickers) || Array.isArray(body.usdTickers))) {
+      updateCotacoesSheet(ss, body.b3Tickers || [], body.usdTickers || []);
+      writtenSheets.push('Cotacoes');
+    }
 
     SpreadsheetApp.flush();
-    return jsonResponse(buildFullStatePayload(ss));
+    return jsonResponse(buildFullStatePayload(ss, { mode: writtenSheets.length > 0 ? 'write' : 'read', writtenSheets: writtenSheets }));
   } catch (err) {
     return jsonResponse({
       status: 'error',
@@ -516,6 +646,8 @@ function doPost(e) {
       message: err && err.message ? err.message : String(err)
     });
   } finally {
-    try { lock.releaseLock(); } catch (_) {}
+    if (hasLock) {
+      try { lock.releaseLock(); } catch (_) {}
+    }
   }
 }
