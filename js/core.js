@@ -27,6 +27,8 @@ window.AppCore = (() => {
 
   const CARTAO_CATEGORIAS = [
     'Supermercado',
+    'Alimentação',
+    'Trabalho',
     'Compras',
     'Lazer',
     'Transporte',
@@ -36,19 +38,24 @@ window.AppCore = (() => {
     'Outros'
   ];
 
+  const MONTH_NAME_MAP = {
+    jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+    jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
+  };
+
   const state = {
-    operacoes: [],          // Ações B3
-    proventos: [],          // Proventos B3
-    cotacoes: {},           // Cotações B3, USD e câmbio USDBRL
-    contasMensais: [],      // Fluxo de caixa mensal (receitas e despesas à vista/débito)
-    cartaoCredito: [],      // Compras e parcelas de cartão de crédito
-    investimentosUsd: [],   // Operações de investimentos em Dólar (Ações, ETFs, REITs, Renda Fixa USD)
-    usdProventos: [],       // Dividendos, juros RF USD e bonificações/splits em Dólar
-    conversoesUsd: [],      // Conversões de câmbio BRL <-> USD (valor gasto em R$, IOF, spread, líquido em US$)
-    rendaFixa: [],          // Títulos de Renda Fixa (objetivo: 'GERAL' | id do objetivo)
-    objetivos: [],          // Metas financeiras cadastradas pelo usuário
-    b3AtivoObjetivos: {},   // Vínculo de tickers B3 com objetivos { TICKER: objetivoId }
-    usdAtivoObjetivos: {},  // Vínculo de ativos USD com objetivos { TICKER: objetivoId }
+    operacoes: [],
+    proventos: [],
+    cotacoes: {},
+    contasMensais: [],
+    cartaoCredito: [],
+    investimentosUsd: [],
+    usdProventos: [],
+    conversoesUsd: [],
+    rendaFixa: [],
+    objetivos: [],
+    b3AtivoObjetivos: {},
+    usdAtivoObjetivos: {},
     metaFaculdade: {
       valorAlvo: 150000,
       dataAlvo: '2042-01-01',
@@ -76,6 +83,86 @@ window.AppCore = (() => {
     return `${prefix}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   }
 
+  function normalizeYearMonth(val) {
+    if (val === null || val === undefined || val === '') return '';
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}`;
+    }
+    const s = String(val).trim();
+    if (!s) return '';
+    const ym = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?(?:[T\s].*)?$/);
+    if (ym) return `${ym[1]}-${ym[2].padStart(2, '0')}`;
+    const brFull = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (brFull) return `${brFull[3]}-${brFull[2].padStart(2, '0')}`;
+    const brYm = s.match(/^(\d{1,2})\/(\d{4})$/);
+    if (brYm) return `${brYm[2]}-${brYm[1].padStart(2, '0')}`;
+    const jsDate = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+\d{1,2}\s+(\d{4})/);
+    if (jsDate) {
+      const mm = MONTH_NAME_MAP[jsDate[1].toLowerCase()];
+      if (mm) return `${jsDate[2]}-${mm}`;
+    }
+    return '';
+  }
+
+  function parseBrNumber(val) {
+    if (typeof val === 'number') return isFinite(val) ? val : 0;
+    if (typeof val !== 'string') return 0;
+    let s = val.replace(/[R$US$\s]/g, '').trim();
+    if (!s || s === '-') return 0;
+    const hasComma = s.includes(',');
+    const hasDot = s.includes('.');
+    if (hasComma && hasDot) {
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+        s = s.replace(/\./g, '').replace(',', '.');
+      } else {
+        s = s.replace(/,/g, '');
+      }
+    } else if (hasComma) {
+      s = s.replace(',', '.');
+    }
+    const n = Number(s);
+    return isFinite(n) ? n : 0;
+  }
+
+  function parseBrDate(val) {
+    if (!val) return '';
+    if (typeof val === 'number' && val > 20000) {
+      const utcDays = Math.floor(val - 25569);
+      const d = new Date(utcDays * 86400 * 1000);
+      return d.toISOString().split('T')[0];
+    }
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return val.toISOString().split('T')[0];
+    }
+    const s = String(val).trim();
+    const brMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (brMatch) {
+      return `${brMatch[3]}-${brMatch[2].padStart(2, '0')}-${brMatch[1].padStart(2, '0')}`;
+    }
+    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    const jsDate = s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+    if (jsDate) {
+      const mm = MONTH_NAME_MAP[jsDate[1].toLowerCase()];
+      if (mm) return `${jsDate[3]}-${mm}-${jsDate[2].padStart(2, '0')}`;
+    }
+    return '';
+  }
+
+  function sanitizeCartaoRecord(cc) {
+    if (!cc || typeof cc !== 'object') return cc;
+    const rawYm = cc.mesPrimeiraFatura;
+    const normYm = normalizeYearMonth(rawYm) || normalizeYearMonth(cc.dataCompra);
+    const normData = parseBrDate(cc.dataCompra) || String(cc.dataCompra || '').trim();
+    return {
+      ...cc,
+      dataCompra: normData,
+      valorTotal: parseBrNumber(cc.valorTotal),
+      parcelas: Math.max(1, parseInt(cc.parcelas, 10) || 1),
+      mesPrimeiraFatura: normYm
+    };
+  }
+
   function loadState() {
     try {
       let raw = safeStorageGet(STORAGE_KEY);
@@ -97,7 +184,9 @@ window.AppCore = (() => {
         state.proventos        = Array.isArray(parsed.proventos)        ? parsed.proventos        : [];
         state.cotacoes         = parsed.cotacoes && typeof parsed.cotacoes === 'object' ? parsed.cotacoes : {};
         state.contasMensais    = Array.isArray(parsed.contasMensais)    ? parsed.contasMensais    : [];
-        state.cartaoCredito    = Array.isArray(parsed.cartaoCredito)    ? parsed.cartaoCredito    : [];
+        state.cartaoCredito    = Array.isArray(parsed.cartaoCredito)
+          ? parsed.cartaoCredito.map(sanitizeCartaoRecord)
+          : [];
         state.investimentosUsd  = Array.isArray(parsed.investimentosUsd)  ? parsed.investimentosUsd  : [];
         state.usdProventos      = Array.isArray(parsed.usdProventos)      ? parsed.usdProventos      : [];
         state.conversoesUsd     = Array.isArray(parsed.conversoesUsd)     ? parsed.conversoesUsd     : [];
@@ -137,40 +226,6 @@ window.AppCore = (() => {
       .replace(/"/g, '&quot;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
-  }
-
-  function parseBrNumber(val) {
-    if (typeof val === 'number') return isNaN(val) ? 0 : val;
-    if (typeof val !== 'string') return 0;
-    let s = val.replace(/[R$US$\s]/g, '').trim();
-    if (!s || s === '-') return 0;
-    if (s.includes(',') && s.includes('.')) {
-      s = s.replace(/\./g, '').replace(',', '.');
-    } else if (s.includes(',')) {
-      s = s.replace(',', '.');
-    }
-    const n = Number(s);
-    return isNaN(n) ? 0 : n;
-  }
-
-  function parseBrDate(val) {
-    if (!val) return '';
-    if (typeof val === 'number' && val > 20000) {
-      const utcDays = Math.floor(val - 25569);
-      const d = new Date(utcDays * 86400 * 1000);
-      return d.toISOString().split('T')[0];
-    }
-    if (val instanceof Date && !isNaN(val.getTime())) {
-      return val.toISOString().split('T')[0];
-    }
-    const s = String(val).trim();
-    const brMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (brMatch) {
-      return `${brMatch[3]}-${brMatch[2].padStart(2, '0')}-${brMatch[1].padStart(2, '0')}`;
-    }
-    const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
-    return '';
   }
 
   function extractTickerB3(rawProduct) {
@@ -228,7 +283,7 @@ window.AppCore = (() => {
       if (norm.includes('supermercad') || norm.includes('mercad') || norm.includes('hortifruti') || norm.includes('acougue')) return 'Supermercado';
       if (norm.includes('morad') || norm.includes('alug') || norm.includes('condom') || norm.includes('energia') || norm.includes('agua') || norm.includes('internet') || norm.includes('iptu')) return 'Moradia';
       if (norm.includes('transp') || norm.includes('combust') || norm.includes('posto') || norm.includes('uber') || norm.includes('estacion') || norm.includes('pedag')) return 'Transporte';
-      if (norm.includes('lazer') || norm.includes('viag') || norm.includes('cinema') || norm.includes('restaur') || norm.includes('lanche') || norm.includes('ifood')) return 'Lazer';
+      if (norm.includes('lazer') || norm.includes('viag') || norm.includes('cinema') || norm.includes('restaur') || norm.includes('lanche') || norm.includes('ifood') || norm.includes('aliment')) return 'Lazer';
       if (norm.includes('compr') || norm.includes('loja') || norm.includes('vestuar') || norm.includes('eletron')) return 'Compras';
       return 'Outros';
     }
@@ -314,6 +369,7 @@ window.AppCore = (() => {
     escapeHtmlAttr,
     parseBrNumber,
     parseBrDate,
+    normalizeYearMonth,
     extractTickerB3,
     normalizeBrokerName,
     normalizeFinCategoria,
