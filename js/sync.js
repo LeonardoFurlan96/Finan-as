@@ -430,25 +430,6 @@ window.AppSync = (() => {
     return raw;
   }
 
-  function buildReportSummary(tabStatsList, configChanges) {
-    const lines = [];
-    tabStatsList.forEach(({ label, stats }) => {
-      const actions = [];
-      if (stats.pushNewCount > 0) actions.push(`+${stats.pushNewCount} enviar`);
-      if (stats.pushUpdatedCount > 0) actions.push(`~${stats.pushUpdatedCount} atualizar`);
-      if (stats.deleteCount > 0) actions.push(`-${stats.deleteCount} excluir`);
-      if (stats.readNewCount > 0) actions.push(`+${stats.readNewCount} ler`);
-      if (stats.readUpdatedCount > 0) actions.push(`↓${stats.readUpdatedCount} ler atualização`);
-      if (stats.readRemovedCount > 0) actions.push(`×${stats.readRemovedCount} removido na planilha`);
-      const actText = actions.length > 0 ? actions.join(', ') : 'ok (igual)';
-      lines.push(`• ${label}: Local ${stats.localCount} | Planilha ${stats.sheetCount} → ${actText}`);
-    });
-    if (configChanges.length > 0) {
-      lines.push(`• Configurações alteradas para gravar: ${configChanges.join(', ')}`);
-    }
-    return lines.join('\n');
-  }
-
   async function syncWithGoogleSheets(mode = 'manual') {
     // Qualquer chamada não-manual disparada pelos page-*.js apenas sinaliza alteração local
     if (mode !== 'manual') {
@@ -527,11 +508,10 @@ window.AppSync = (() => {
       const mergedCollections = {};
       const deltasByCollection = {};
       const dirtyCollections = [];
-      const tabStatsList = [];
       let totalPushItems = 0;
       let totalDeletes = 0;
 
-      COLLECTIONS.forEach(({ key, label }) => {
+      COLLECTIONS.forEach(({ key }) => {
         const sheetList = remoteCheck.normalizedCollections[key];
         const localList = localCheck.normalizedCollections[key];
         const baseColObj = hasBaseSnapshot ? (baseSnapshot.collections[key] || {}) : {};
@@ -546,7 +526,6 @@ window.AppSync = (() => {
 
         mergedCollections[key] = mergedList;
         deltasByCollection[key] = deltaToPush;
-        tabStatsList.push({ key, label, stats });
 
         if (deltaToPush.length > 0 || stats.deleteCount > 0) {
           dirtyCollections.push(key);
@@ -579,17 +558,12 @@ window.AppSync = (() => {
         mergedMeta = { ...(state.metaFaculdade || {}), ...getData.metaFaculdade };
       }
 
-      const configChanges = [];
-      if (b3ObjMerge.changedLocally) configChanges.push('Vínculos B3');
-      if (usdObjMerge.changedLocally) configChanges.push('Vínculos Dólar');
-      if (metaChangedLocally) configChanges.push('Meta Faculdade');
-
       const needsPush =
         totalPushItems > 0 ||
         totalDeletes > 0 ||
-        configChanges.length > 0;
-
-      const summaryText = buildReportSummary(tabStatsList, configChanges);
+        b3ObjMerge.changedLocally ||
+        usdObjMerge.changedLocally ||
+        metaChangedLocally;
 
       // 5A. MODO SOMENTE LEITURA (nada foi atualizado localmente)
       if (!needsPush) {
@@ -608,35 +582,14 @@ window.AppSync = (() => {
         clearDirtyState();
 
         if (window.AppLayout) {
-          AppLayout.updateSyncBadge('connected', 'Leitura OK (sem alterações locais)');
+          AppLayout.updateSyncBadge('connected', 'Sincronizado (leitura OK)');
           AppLayout.setLastSyncText(`Última verificação (somente leitura): ${new Date(state.lastSync).toLocaleString('pt-BR')}`);
         }
         if (typeof window.onPageDataUpdated === 'function') window.onPageDataUpdated();
-
-        alert(
-          'Conferência concluída — MODO SOMENTE LEITURA.\n' +
-          'Nenhuma aba tinha alterações locais para gravar.\n\n' +
-          summaryText
-        );
         return;
       }
 
-      // 5B. MODO ESCRITA (somente abas alteradas, com confirmação após conferência de todas)
-      const confirmed = confirm(
-        'Conferência de todas as abas concluída — MODO ESCRITA.\n' +
-        'Somente as abas com alterações serão gravadas na planilha:\n\n' +
-        summaryText +
-        '\n\nDeseja prosseguir com o envio e leitura?'
-      );
-
-      if (!confirmed) {
-        if (window.AppLayout) {
-          AppLayout.updateSyncBadge('pending', 'Sincronização cancelada');
-          AppLayout.setLastSyncText('Envio cancelado pelo usuário. Nenhum dado foi alterado.');
-        }
-        return;
-      }
-
+      // 5B. MODO ESCRITA (grava diretamente apenas as abas alteradas, sem popup de confirmação)
       if (window.AppLayout) AppLayout.updateSyncBadge('syncing', 'Gravando abas alteradas...');
 
       const payload = {
@@ -726,12 +679,6 @@ window.AppSync = (() => {
         AppLayout.setLastSyncText(`Última sincronização (escrita: ${writtenList}): ${new Date(state.lastSync).toLocaleString('pt-BR')}`);
       }
       if (typeof window.onPageDataUpdated === 'function') window.onPageDataUpdated();
-
-      alert(
-        'Sincronização concluída e validada com sucesso!\n\n' +
-        `Abas gravadas: ${writtenList}\n\n` +
-        summaryText
-      );
     } catch (err) {
       console.error('[AppSync] Erro de sincronização:', err);
       const friendlyMsg = formatSyncErrorMessage(err);
