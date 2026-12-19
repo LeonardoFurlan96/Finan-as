@@ -223,8 +223,8 @@
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">Valor Total (R$)</label>
-          <input type="number" id="ccValorTotal" step="0.01" min="0.01" oninput="PageCartao.updateInstallmentPreview()" placeholder="300,00" required
+          <label class="block text-xs font-medium text-slate-600 mb-1">Valor Total (R$) <span class="text-emerald-700 font-normal">— negativo = desconto/estorno</span></label>
+          <input type="number" id="ccValorTotal" step="0.01" oninput="PageCartao.updateInstallmentPreview()" placeholder="300,00 ou -50,00" required
             class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
         </div>
 
@@ -376,7 +376,7 @@
             <span>🤖</span> Importar Fatura de Cartão de Crédito (PDF / CSV / IA)
           </h3>
           <p class="text-xs text-slate-500 mt-1">
-            Envie o PDF ou CSV da fatura (Nubank, Itaú, etc.). A IA identifica cada compra, a categoria e o número de parcelas restantes.
+            Envie o PDF ou CSV da fatura (Nubank, Itaú, etc.). A IA identifica cada compra, a categoria e o número de parcelas restantes. Descontos, estornos e créditos entram como valores negativos e abatem o total da fatura.
           </p>
         </div>
         <button type="button" onclick="PageCartao.closeImportModal()" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
@@ -412,7 +412,7 @@
             <span class="text-xs font-bold uppercase tracking-wide text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">1. CSV Direto (Sem API)</span>
             <h4 class="text-sm font-bold text-slate-800">Arquivo CSV da Fatura</h4>
             <p class="text-xs text-slate-600 leading-relaxed">
-              Compatível com exportação CSV de faturas (colunas <code>date, title, amount</code> ou <code>Data, Descrição, Valor</code>).
+              Compatível com exportação CSV de faturas (colunas <code>date, title, amount</code> ou <code>Data, Descrição, Valor</code>). Valores negativos (estornos, descontos, cashback) são mantidos e abatem a fatura; apenas linhas de pagamento da fatura anterior são ignoradas.
             </p>
           </div>
           <label class="w-full py-2.5 px-3 rounded-xl border-2 border-dashed border-blue-300 bg-white hover:bg-blue-50 text-blue-700 text-xs font-semibold transition cursor-pointer text-center">
