@@ -24,7 +24,7 @@ window.PageRF = (() => {
     AppLayout.init('renda-fixa');
     if (window.CalcObjetivos) CalcObjetivos.ensureStateStructures();
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = AppCore.todayIso();
     document.getElementById('rfDataAplicacao').value = today;
 
     refreshObjetivoSelectors();
@@ -62,7 +62,7 @@ window.PageRF = (() => {
 
   function onFormVencimentoChange() {
     const venc = document.getElementById('rfVencimento').value;
-    const today = new Date().toISOString().split('T')[0];
+    const today = AppCore.todayIso();
     const chk = document.getElementById('rfResgateLiquidado');
     if (chk && venc && venc <= today) {
       chk.checked = true;
@@ -773,7 +773,7 @@ window.PageRF = (() => {
     showImportBanner('Analisando extrato para extrair valor bruto, impostos (IR/IOF) e valor líquido resgatado...', 'info');
 
     try {
-      const todayIso = new Date().toISOString().split('T')[0];
+      const todayIso = AppCore.todayIso();
       const targetContext = targetObj
         ? `\nATENÇÃO: O usuário está procurando especificamente o vencimento/resgate do título "${targetObj.tipoTitulo} - ${targetObj.emissor}" (Aplicado: R$ ${targetObj.valorAplicado}, Vencimento: ${targetObj.vencimento}). Priorize localizar essa operação no extrato com os impostos (IR/IOF) e o valor líquido resgatado.\n`
         : '';

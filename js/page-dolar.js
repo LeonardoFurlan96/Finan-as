@@ -58,7 +58,7 @@ window.PageDolar = (() => {
     AppLayout.init('dolar');
     if (window.CalcObjetivos) CalcObjetivos.ensureStateStructures();
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = AppCore.todayIso();
     const opDataEl = document.getElementById('usdOpData');
     const prDataEl = document.getElementById('usdPrData');
     const convDataEl = document.getElementById('convData');
@@ -144,7 +144,7 @@ window.PageDolar = (() => {
     const startInput = document.getElementById('usdDashDateStart');
     const endInput = document.getElementById('usdDashDateEnd');
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = AppCore.toLocalIso(now);
 
     if (preset === 'all') {
       startInput.value = '';
@@ -154,7 +154,7 @@ window.PageDolar = (() => {
       endInput.value = todayStr;
     } else if (preset === '12m') {
       const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
-      startInput.value = past.toISOString().split('T')[0];
+      startInput.value = AppCore.toLocalIso(past);
       endInput.value = todayStr;
     }
     renderAll();

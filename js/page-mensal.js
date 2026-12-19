@@ -23,7 +23,7 @@ window.PageMensal = (() => {
   function init() {
     AppLayout.init('mensal');
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = AppCore.todayIso();
     const finDataEl = document.getElementById('finData');
     if (finDataEl) finDataEl.value = today;
 
@@ -82,7 +82,7 @@ window.PageMensal = (() => {
       const total = Number(cc.valorTotal) || 0;
       const numParcelas = Math.max(1, parseInt(cc.parcelas, 10) || 1);
       const startYm = String(cc.mesPrimeiraFatura || '').slice(0, 7);
-      if (total <= 0 || !/^\d{4}-\d{2}$/.test(startYm)) return;
+      if (total === 0 || !/^\d{4}-\d{2}$/.test(startYm)) return;
 
       const valorParcela = total / numParcelas;
 
@@ -108,7 +108,7 @@ window.PageMensal = (() => {
 
   function buildConsolidatedCardInvoices(cardInstallments) {
     const grouped = new Map();
-    const todayYm = new Date().toISOString().slice(0, 7);
+    const todayYm = AppCore.todayIso().slice(0, 7);
 
     cardInstallments.forEach(inst => {
       const key = `${inst.ym}__${inst.cartao}`;
@@ -189,7 +189,7 @@ window.PageMensal = (() => {
 
     const sorted = Array.from(accSet).sort((a, b) => a.localeCompare(b));
     sel.innerHTML = `<option value="ALL">Todas as Contas</option>` +
-      sorted.map(acc => `<option value="${escapeHtmlAttr(acc)}">${acc}</option>`).join('');
+      sorted.map(acc => `<option value="${escapeHtmlAttr(acc)}">${escapeHtmlAttr(acc)}</option>`).join('');
     if (prev && (prev === 'ALL' || accSet.has(prev))) sel.value = prev;
   }
 
@@ -292,7 +292,7 @@ window.PageMensal = (() => {
     const periodCardInstallments = yearCardInstallments.filter(inst => {
       if (selMonth !== 'ALL' && inst.ym.slice(5, 7) !== selMonth) return false;
       if (selStatus !== 'ALL') {
-        const todayYm = new Date().toISOString().slice(0, 7);
+        const todayYm = AppCore.todayIso().slice(0, 7);
         const st = inst.ym < todayYm ? 'PAGO' : 'PENDENTE';
         if (st !== selStatus) return false;
       }
@@ -373,9 +373,9 @@ window.PageMensal = (() => {
             <tr class="bg-indigo-50/40 hover:bg-indigo-50/70 transition">
               <td class="py-2.5 px-4 whitespace-nowrap text-slate-600">${fmtDate(item.data)}</td>
               <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-xs font-semibold bg-indigo-100 text-indigo-800">FATURA</span></td>
-              <td class="py-2.5 px-4 text-xs font-medium text-indigo-900">${item.categoria}</td>
+              <td class="py-2.5 px-4 text-xs font-medium text-indigo-900">${escapeHtmlAttr(item.categoria)}</td>
               <td class="py-2.5 px-4">
-                <div class="font-semibold text-slate-900">${item.descricao}</div>
+                <div class="font-semibold text-slate-900">${escapeHtmlAttr(item.descricao)}</div>
                 <div class="text-[11px] text-indigo-600">${item.qtdItens} compra(s)/parcela(s) consolidada(s)</div>
               </td>
               <td class="py-2.5 px-4 text-xs font-medium text-slate-700">${item.contaCartao}</td>
@@ -396,12 +396,12 @@ window.PageMensal = (() => {
           <tr class="hover:bg-slate-50 transition">
             <td class="py-2.5 px-4 whitespace-nowrap">${fmtDate(item.data)}</td>
             <td class="py-2.5 px-4"><span class="px-2 py-0.5 rounded text-xs font-semibold ${tipoBadge}">${item.tipo}</span></td>
-            <td class="py-2.5 px-4 text-xs font-medium text-slate-700">${item.categoria}</td>
+            <td class="py-2.5 px-4 text-xs font-medium text-slate-700">${escapeHtmlAttr(item.categoria)}</td>
             <td class="py-2.5 px-4">
-              <div class="font-medium text-slate-900">${item.descricao}</div>
-              ${item.observacao ? `<div class="text-[11px] text-slate-400">${item.observacao}</div>` : ''}
+              <div class="font-medium text-slate-900">${escapeHtmlAttr(item.descricao)}</div>
+              ${item.observacao ? `<div class="text-[11px] text-slate-400">${escapeHtmlAttr(item.observacao)}</div>` : ''}
             </td>
-            <td class="py-2.5 px-4 text-xs text-slate-600">${item.contaCartao || '-'}</td>
+            <td class="py-2.5 px-4 text-xs text-slate-600">${escapeHtmlAttr(item.contaCartao || '-')}</td>
             <td class="py-2.5 px-4 text-right font-bold ${valColor}">${isRec ? '+' : '-'} ${fmtBRL(item.valor)}</td>
             <td class="py-2.5 px-4 text-center">
               <button type="button" onclick="PageMensal.toggleContaStatus('${item.id}')" class="px-2.5 py-1 rounded-full border text-xs font-semibold transition ${statusBtn}">

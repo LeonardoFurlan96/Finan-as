@@ -216,7 +216,7 @@ window.AppSync = (() => {
         if (!/^\d{4}-\d{2}$/.test(String(item.mesPrimeiraFatura || ''))) {
           errors.push(`${label}: compra "${item.descricao || id}" com mês da 1ª fatura inválido ("${item.mesPrimeiraFatura || ''}").`);
         }
-        if (!isFinite(item.valorTotal) || item.valorTotal < 0) {
+        if (!isFinite(item.valorTotal)) {
           errors.push(`${label}: compra "${item.descricao || id}" com valorTotal inválido.`);
         }
       }

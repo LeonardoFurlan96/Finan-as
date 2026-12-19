@@ -26,7 +26,7 @@ window.PageB3 = (() => {
     AppLayout.init('b3');
     if (window.CalcObjetivos) CalcObjetivos.ensureStateStructures();
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = AppCore.todayIso();
     const opDataEl = document.getElementById('opData');
     const prDataEl = document.getElementById('prData');
     if (opDataEl) opDataEl.value = today;
@@ -86,7 +86,7 @@ window.PageB3 = (() => {
     const startInput = document.getElementById('dashDateStart');
     const endInput = document.getElementById('dashDateEnd');
     const now = new Date();
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = AppCore.toLocalIso(now);
 
     if (preset === 'all') {
       startInput.value = '';
@@ -96,7 +96,7 @@ window.PageB3 = (() => {
       endInput.value = todayStr;
     } else if (preset === '12m') {
       const past = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
-      startInput.value = past.toISOString().split('T')[0];
+      startInput.value = AppCore.toLocalIso(past);
       endInput.value = todayStr;
     }
     renderAll();

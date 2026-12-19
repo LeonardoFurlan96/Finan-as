@@ -88,10 +88,10 @@ window.AppAI = (() => {
 
       try {
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
             body: JSON.stringify({
               contents: [{ parts }],
               generationConfig: {
@@ -110,12 +110,19 @@ window.AppAI = (() => {
         }
 
         if (response.ok) {
-          let rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          let rawText = (data.candidates?.[0]?.content?.parts || [])
+            .filter(p => typeof p.text === 'string' && !p.thought)
+            .map(p => p.text)
+            .join('');
           if (!rawText) {
             throw new Error(`Resposta vazia retornada pelo modelo ${model}.`);
           }
           rawText = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-          return JSON.parse(rawText);
+          try {
+            return JSON.parse(rawText);
+          } catch (parseErr) {
+            throw new Error(`Resposta do modelo ${model} não é um JSON válido.`);
+          }
         }
 
         const errMsg = data.error?.message || `Erro HTTP ${response.status}`;

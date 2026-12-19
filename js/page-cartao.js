@@ -17,6 +17,7 @@ window.PageCartao = (() => {
 
   let tableMode = 'fatura'; // 'fatura' | 'compras'
   let ccStagingItems = [];
+  let ccStagingExpectedTotal = null; // total da fatura lido pela IA (para conferência)
   let payoffTarget = null; // { id, origParcelas, origTotal, startYm }
   let charts = {
     projecao: null,
@@ -147,7 +148,7 @@ window.PageCartao = (() => {
       const total = parseBrNumber(cc.valorTotal);
       const numParcelas = Math.max(1, parseInt(cc.parcelas, 10) || 1);
       const startYm = normalizeYearMonth(cc.mesPrimeiraFatura) || normalizeYearMonth(cc.dataCompra);
-      if (total <= 0 || !/^\d{4}-\d{2}$/.test(startYm)) return;
+      if (total === 0 || !/^\d{4}-\d{2}$/.test(startYm)) return;
 
       const valorParcela = total / numParcelas;
       const payoffMeta = parsePayoffMeta(cc);
@@ -210,7 +211,7 @@ window.PageCartao = (() => {
     const el = document.getElementById('ccParcelaPreview');
     if (!el) return;
 
-    if (total <= 0) {
+    if (total === 0) {
       el.textContent = parc === 1 ? '1x à vista' : `${parc}x sem valor`;
       return;
     }
@@ -248,8 +249,8 @@ window.PageCartao = (() => {
     const valorTotal = parseBrNumber(document.getElementById('ccValorTotal').value);
     const mesPrimeiraFatura = normalizeYearMonth(document.getElementById('ccMesPrimeiraFatura').value);
 
-    if (!isFinite(valorTotal) || valorTotal <= 0) {
-      alert('Informe um valor total maior que zero.');
+    if (!isFinite(valorTotal) || valorTotal === 0) {
+      alert('Informe um valor diferente de zero. Use valor negativo (ex: -50,00) para descontos, estornos ou créditos na fatura.');
       return;
     }
     if (!/^\d{4}-\d{2}$/.test(mesPrimeiraFatura)) {
@@ -487,10 +488,13 @@ window.PageCartao = (() => {
     currentMonthItems.forEach(inst => {
       catTotals[inst.categoria] = (catTotals[inst.categoria] || 0) + inst.valorParcela;
     });
-    const topCatEntry = Object.entries(catTotals).sort((a, b) => b[1] - a[1])[0];
+    const topCatEntry = Object.entries(catTotals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1])[0];
+    const grossAtual = Object.values(catTotals).reduce((a, v) => a + Math.max(0, v), 0);
+    const descontosAtual = currentMonthItems.reduce((a, b) => a + (b.valorParcela < 0 ? b.valorParcela : 0), 0);
 
     document.getElementById('ccKpiFaturaAtual').textContent = fmtBRL(totalAtual);
-    document.getElementById('ccKpiFaturaAtualSub').textContent = `${formatYmLabel(selYm)} • ${currentMonthItems.length} item(ns)`;
+    document.getElementById('ccKpiFaturaAtualSub').textContent = `${formatYmLabel(selYm)} • ${currentMonthItems.length} item(ns)` +
+      (descontosAtual < 0 ? ` • já com ${fmtBRL(descontosAtual)} de descontos` : '');
 
     document.getElementById('ccKpiProximaFatura').textContent = fmtBRL(totalProximo);
     document.getElementById('ccKpiProximaFaturaSub').textContent = `${formatYmLabel(nextYm)} • ${nextMonthItems.length} parcela(s)`;
@@ -498,8 +502,8 @@ window.PageCartao = (() => {
     document.getElementById('ccKpiTotalFuturo').textContent = fmtBRL(totalFuturo);
     document.getElementById('ccKpiTotalFuturoSub').textContent = `A partir de ${formatYmLabel(selYm)} (${futureItems.length} parcelas)`;
 
-    if (topCatEntry && totalAtual > 0) {
-      const pct = (topCatEntry[1] / totalAtual) * 100;
+    if (topCatEntry && grossAtual > 0) {
+      const pct = (topCatEntry[1] / grossAtual) * 100;
       document.getElementById('ccKpiTopCategoria').textContent = topCatEntry[0];
       document.getElementById('ccKpiTopCategoriaSub').textContent = `${fmtBRL(topCatEntry[1])} (${pct.toFixed(1).replace('.', ',')}%)`;
     } else {
@@ -564,7 +568,7 @@ window.PageCartao = (() => {
         return `
           <td onclick="PageCartao.selectSpecificMonth('${ym}')"
             class="py-2.5 px-4 text-right cursor-pointer hover:bg-slate-50 ${ym === activeYm ? 'bg-blue-50/40 font-semibold text-slate-900' : 'text-slate-700'}">
-            ${val > 0 ? fmtBRL(val) : '<span class="text-slate-300">-</span>'}
+            ${Math.abs(val) >= 0.005 ? `<span class="${val < 0 ? 'text-emerald-700' : ''}">${fmtBRL(val)}</span>` : '<span class="text-slate-300">-</span>'}
           </td>
         `;
       }).join('');
@@ -656,7 +660,9 @@ window.PageCartao = (() => {
 
     tbody.innerHTML = filtered.map(item => {
       let parcBadge;
-      if (item.payoffMeta) {
+      if (item.valorParcela < 0 && item.totalParcelas === 1) {
+        parcBadge = `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold">Desconto / Crédito</span>`;
+      } else if (item.payoffMeta) {
         parcBadge = `<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-xs font-semibold" title="Orig: ${item.payoffMeta.origParcelas}x de ${fmtBRL(item.payoffMeta.origTotal / item.payoffMeta.origParcelas)}">${item.parcelaAtual}/${item.totalParcelas} • Baixada (orig. ${item.payoffMeta.origParcelas}x)</span>`;
       } else if (item.totalParcelas > 1) {
         parcBadge = `<span class="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-xs font-semibold">${item.parcelaAtual}/${item.totalParcelas}</span>`;
@@ -665,7 +671,7 @@ window.PageCartao = (() => {
       }
 
       const actions = [];
-      if (item.totalParcelas > 1) {
+      if (item.totalParcelas > 1 && item.valorParcela > 0) {
         actions.push(`<button type="button" onclick="PageCartao.openPayoffModal('${esc(item.parentId)}', '${esc(item.ym)}')" class="text-emerald-700 hover:underline text-xs font-semibold">Baixa</button>`);
       }
       if (item.payoffMeta) {
@@ -683,8 +689,8 @@ window.PageCartao = (() => {
             ${item.observacao ? `<div class="text-[11px] text-slate-400">${esc(item.observacao)}</div>` : ''}
           </td>
           <td class="py-2.5 px-4 text-center whitespace-nowrap">${parcBadge}</td>
-          <td class="py-2.5 px-4 text-right font-bold text-rose-700">${fmtBRL(item.valorParcela)}</td>
-          <td class="py-2.5 px-4 text-right text-xs text-slate-500">${fmtBRL(item.valorTotalCompra)}</td>
+          <td class="py-2.5 px-4 text-right font-bold ${item.valorParcela < 0 ? 'text-emerald-700' : 'text-rose-700'}">${fmtBRL(item.valorParcela)}</td>
+          <td class="py-2.5 px-4 text-right text-xs ${item.valorTotalCompra < 0 ? 'text-emerald-700' : 'text-slate-500'}">${fmtBRL(item.valorTotalCompra)}</td>
           <td class="py-2.5 px-4 text-center whitespace-nowrap">
             <div class="flex items-center justify-center gap-2.5">${actions.join('')}</div>
           </td>
@@ -757,7 +763,7 @@ window.PageCartao = (() => {
           </td>
           <td class="py-2.5 px-4 text-center text-xs font-semibold text-blue-700">${formatYmLabel(ym)}</td>
           <td class="py-2.5 px-4 text-center text-xs text-slate-600">${planoHtml}</td>
-          <td class="py-2.5 px-4 text-right font-bold text-slate-900">
+          <td class="py-2.5 px-4 text-right font-bold ${total < 0 ? 'text-emerald-700' : 'text-slate-900'}">
             ${fmtBRL(total)}
             ${meta ? `<div class="text-[11px] font-normal text-slate-400 line-through">${fmtBRL(meta.origTotal)}</div>` : ''}
           </td>
@@ -799,7 +805,7 @@ window.PageCartao = (() => {
       }
     });
 
-    const sortedCats = Object.entries(catTotals).sort((a, b) => b[1] - a[1]);
+    const sortedCats = Object.entries(catTotals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
     if (charts.categorias) charts.categorias.destroy();
     charts.categorias = new Chart(document.getElementById('chartCcCategorias'), {
       type: 'doughnut',
@@ -862,12 +868,26 @@ window.PageCartao = (() => {
     return { current: 1, total: 1, remaining: 1 };
   }
 
+  // Ignora apenas linhas de pagamento da fatura anterior / saldos e valores zerados.
+  // Estornos, descontos, cashback e créditos (valores NEGATIVOS) são mantidos.
   function isIgnoredBillCredit(desc, amount) {
     const norm = String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    if (norm.includes('pagamento recebido') || norm.includes('pagamento de fatura') || norm.includes('pgto fatura')) {
-      return true;
-    }
-    return amount <= 0;
+    const isPaymentLine = [
+      'pagamento recebido',
+      'pagamento efetuado',
+      'pagamento de fatura',
+      'pagamento da fatura',
+      'pagamento on line',
+      'pagamento online',
+      'pgto fatura',
+      'pgto. fatura',
+      'saldo anterior',
+      'fatura anterior',
+      'total da fatura',
+      'total a pagar'
+    ].some(term => norm.includes(term));
+    if (isPaymentLine) return true;
+    return !isFinite(amount) || Math.abs(amount) < 0.005;
   }
 
   function isDuplicateCardEntry(item) {
@@ -897,6 +917,7 @@ window.PageCartao = (() => {
       try {
         const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
         const extracted = [];
+        ccStagingExpectedTotal = null;
 
         wb.SheetNames.forEach(sheetName => {
           const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: '' });
@@ -922,7 +943,7 @@ window.PageCartao = (() => {
               valorParcela: Number(val.toFixed(2)),
               parcelasRestantes: parcInfo.remaining,
               mesPrimeiraFatura: defaultYm,
-              observacao: parcInfo.total > 1 ? `Importado na parc. ${parcInfo.current}/${parcInfo.total}` : 'Fatura CSV'
+              observacao: parcInfo.total > 1 ? `Importado na parc. ${parcInfo.current}/${parcInfo.total}` : (val < 0 ? 'Desconto/crédito via CSV' : 'Fatura CSV')
             });
           });
         });
@@ -970,7 +991,9 @@ window.PageCartao = (() => {
 Analise a fatura fornecida e extraia TODAS as compras e cobranças do período.
 
 Regras obrigatórias:
-1. Ignore linhas de "Pagamento recebido", "Pagamento efetuado", "Saldo anterior" ou créditos de pagamento da fatura anterior.
+1. Ignore SOMENTE linhas de "Pagamento recebido", "Pagamento efetuado", "Saldo anterior" ou o pagamento da fatura anterior.
+   NÃO ignore descontos, estornos, cancelamentos, reembolsos, cashback, créditos promocionais ou ajustes a favor do cliente: eles ABATEM o valor da fatura e devem ser retornados com "valorParcela" NEGATIVO (ex: -35.90).
+   Compras e cobranças (inclusive juros, IOF, multa, anuidade e seguros) continuam POSITIVAS.
 2. Converta todas as datas de compra para o formato ISO YYYY-MM-DD.
 3. Para "categoria", use EXCLUSIVAMENTE uma destas opções exatas:
    "Supermercado", "Alimentação", "Trabalho", "Compras", "Lazer", "Transporte", "Moradia", "Saúde / Farmácia", "Assinaturas / Serviços", "Outros".
@@ -980,8 +1003,10 @@ Regras obrigatórias:
    - Se a compra for à vista, retorne "parcelaAtual": 1 e "totalParcelas": 1.
    - Se a descrição indicar parcela (ex: "LOJA XYZ 03/10" ou "Parcela 3 de 10"), retorne "parcelaAtual": 3 e "totalParcelas": 10, e em "valorParcela" coloque o valor DESTA parcela cobrada na fatura.
 5. Em "cartao", identifique o emissor do cartão (ou use "${cardHint}").
-6. Retorne EXCLUSIVAMENTE um JSON válido com esta estrutura exata:
+6. Use número JSON com sinal (ex: -35.90), sem símbolo de moeda e com ponto decimal. Se houver, informe também "totalFatura": o valor total a pagar impresso na fatura (já com os descontos), para conferência. Sem esse dado, use null.
+7. Retorne EXCLUSIVAMENTE um JSON válido com esta estrutura exata:
 {
+  "totalFatura": 1234.56,
   "compras": [
     {
       "dataCompra": "YYYY-MM-DD",
@@ -989,6 +1014,15 @@ Regras obrigatórias:
       "categoria": "Supermercado",
       "descricao": "Supermercado Angeloni",
       "valorParcela": 185.40,
+      "parcelaAtual": 1,
+      "totalParcelas": 1
+    },
+    {
+      "dataCompra": "YYYY-MM-DD",
+      "cartao": "${cardHint}",
+      "categoria": "Compras",
+      "descricao": "Estorno Loja XYZ",
+      "valorParcela": -35.90,
       "parcelaAtual": 1,
       "totalParcelas": 1
     }
@@ -1023,9 +1057,14 @@ Regras obrigatórias:
           valorParcela: Number(valParc.toFixed(2)),
           parcelasRestantes: remaining,
           mesPrimeiraFatura: invoiceYm,
-          observacao: tot > 1 ? `Importado na parc. ${cur}/${tot}` : 'Fatura via IA'
+          observacao: tot > 1 ? `Importado na parc. ${cur}/${tot}` : (valParc < 0 ? 'Desconto/crédito via IA' : 'Fatura via IA')
         });
       });
+
+      const totalFaturaLido = parsed.totalFatura === null || parsed.totalFatura === undefined || parsed.totalFatura === ''
+        ? null
+        : parseBrNumber(parsed.totalFatura);
+      ccStagingExpectedTotal = totalFaturaLido && totalFaturaLido !== 0 ? totalFaturaLido : null;
 
       if (extracted.length === 0) {
         showImportBanner('A IA leu o documento, mas não encontrou compras válidas.', 'error');
@@ -1048,19 +1087,39 @@ Regras obrigatórias:
       return { ...item, _idx: idx, isDuplicate: isDup, selected: !isDup };
     });
 
-    const novos = ccStagingItems.filter(i => !i.isDuplicate).length;
-    const dups  = ccStagingItems.filter(i => i.isDuplicate).length;
-
     showImportBanner(bannerMsg, 'success');
-    document.getElementById('ccStagingSummaryText').textContent =
-      `${novos} nova(s) marcada(s) • ${dups} já existente(s) desmarcado(s) automaticamente.`;
     document.getElementById('ccStagingContainer').classList.remove('hidden');
 
     renderStagingRows();
+    updateStagingSummary();
+  }
+
+  function updateStagingSummary() {
+    const el = document.getElementById('ccStagingSummaryText');
+    if (!el) return;
+    const novos = ccStagingItems.filter(i => !i.isDuplicate).length;
+    const dups  = ccStagingItems.filter(i => i.isDuplicate).length;
+    const sel   = ccStagingItems.filter(i => i.selected);
+    const liquido = sel.reduce((a, i) => a + parseBrNumber(i.valorParcela), 0);
+    const descontos = sel.reduce((a, i) => a + Math.min(0, parseBrNumber(i.valorParcela)), 0);
+
+    let txt = `${novos} nova(s) • ${dups} já existente(s) desmarcado(s) automaticamente. ` +
+      `Selecionadas: ${sel.length} • Total líquido da fatura: ${fmtBRL(liquido)}`;
+    if (descontos < 0) txt += ` (já abatendo ${fmtBRL(Math.abs(descontos))} em descontos/estornos)`;
+
+    if (ccStagingExpectedTotal !== null) {
+      const diff = Number((liquido - ccStagingExpectedTotal).toFixed(2));
+      txt += Math.abs(diff) < 0.05
+        ? ` • ✓ Confere com o total lido na fatura (${fmtBRL(ccStagingExpectedTotal)}).`
+        : ` • ⚠ Total lido na fatura: ${fmtBRL(ccStagingExpectedTotal)} (diferença de ${fmtBRL(diff)} — confira descontos e linhas faltantes).`;
+    }
+    el.textContent = txt;
   }
 
   function updateStagingField(idx, field, value) {
-    if (ccStagingItems[idx]) ccStagingItems[idx][field] = value;
+    if (!ccStagingItems[idx]) return;
+    ccStagingItems[idx][field] = value;
+    if (field === 'selected' || field === 'valorParcela') updateStagingSummary();
   }
 
   function renderStagingRows() {
@@ -1092,8 +1151,9 @@ Regras obrigatórias:
           </td>
           <td class="py-2 px-3 text-right">
             <input type="number" step="0.01" value="${Number(item.valorParcela).toFixed(2)}"
-              onchange="PageCartao.updateStagingField(${idx}, 'valorParcela', Number(this.value) || 0)"
-              class="w-24 text-right rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-bold text-rose-700" />
+              title="Use valor negativo para desconto, estorno ou crédito"
+              onchange="PageCartao.updateStagingField(${idx}, 'valorParcela', Number(this.value) || 0); this.classList.toggle('text-emerald-700', Number(this.value) < 0); this.classList.toggle('text-rose-700', Number(this.value) >= 0)"
+              class="w-24 text-right rounded border border-slate-200 bg-white px-2 py-0.5 text-xs font-bold ${Number(item.valorParcela) < 0 ? 'text-emerald-700' : 'text-rose-700'}" />
           </td>
           <td class="py-2 px-3 text-center">
             <input type="number" step="1" min="1" max="48" value="${item.parcelasRestantes}"
@@ -1118,6 +1178,7 @@ Regras obrigatórias:
   function toggleAllStaging(checked) {
     ccStagingItems.forEach(i => { i.selected = checked; });
     renderStagingRows();
+    updateStagingSummary();
   }
 
   function confirmStagingImport() {
@@ -1129,11 +1190,12 @@ Regras obrigatórias:
 
     const fallbackYm = normalizeYearMonth(document.getElementById('ccFilterMonth')?.value) || getCurrentLocalYm();
     let added = 0;
+    let skippedZero = 0;
 
     selected.forEach(item => {
       const parcRestantes = Math.max(1, parseInt(item.parcelasRestantes, 10) || 1);
       const valParcela = parseBrNumber(item.valorParcela);
-      if (valParcela <= 0) return;
+      if (valParcela === 0) { skippedZero++; return; }
       const valorTotal = Number((valParcela * parcRestantes).toFixed(2));
       const mesYm = normalizeYearMonth(item.mesPrimeiraFatura) || normalizeYearMonth(item.dataCompra) || fallbackYm;
 
@@ -1152,13 +1214,16 @@ Regras obrigatórias:
     });
 
     ccStagingItems = [];
+    ccStagingExpectedTotal = null;
     document.getElementById('ccStagingContainer').classList.add('hidden');
     closeImportModal();
 
     saveState();
     if (window.AppSync && typeof AppSync.markDirty === 'function') AppSync.markDirty('cartaoCredito');
     renderAll();
-    alert(`${added} compra(s) lançada(s) localmente! Clique em "Sincronizar Agora" quando quiser gravar na planilha.`);
+    alert(`${added} lançamento(s) incluído(s) localmente!` +
+      (skippedZero ? ` (${skippedZero} com valor zero foram ignorados.)` : '') +
+      ` Clique em "Sincronizar Agora" quando quiser gravar na planilha.`);
   }
 
   document.addEventListener('DOMContentLoaded', init);

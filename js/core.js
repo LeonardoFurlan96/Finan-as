@@ -79,6 +79,15 @@ window.AppCore = (() => {
     try { localStorage.removeItem(key); } catch (e) {}
   }
 
+  function toLocalIso(d) {
+    const dt = d instanceof Date ? d : new Date(d);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function todayIso() {
+    return toLocalIso(new Date());
+  }
+
   function generateId(prefix = 'ID') {
     return `${prefix}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
   }
@@ -107,8 +116,26 @@ window.AppCore = (() => {
   function parseBrNumber(val) {
     if (typeof val === 'number') return isFinite(val) ? val : 0;
     if (typeof val !== 'string') return 0;
-    let s = val.replace(/[R$US$\s]/g, '').trim();
+    let s = val.replace(/[\u2212\u2013\u2014]/g, '-').replace(/[R$US$\s]/g, '').trim();
     if (!s || s === '-') return 0;
+
+    // Sinal negativo: "-50,00", "(50,00)" ou "50,00-"
+    let negative = false;
+    if (/^\(.*\)$/.test(s)) {
+      negative = true;
+      s = s.slice(1, -1);
+    }
+    if (/-$/.test(s)) {
+      negative = true;
+      s = s.slice(0, -1);
+    }
+    if (s.startsWith('-')) {
+      negative = true;
+      s = s.slice(1);
+    } else if (s.startsWith('+')) {
+      s = s.slice(1);
+    }
+
     const hasComma = s.includes(',');
     const hasDot = s.includes('.');
     if (hasComma && hasDot) {
@@ -121,7 +148,8 @@ window.AppCore = (() => {
       s = s.replace(',', '.');
     }
     const n = Number(s);
-    return isFinite(n) ? n : 0;
+    if (!isFinite(n)) return 0;
+    return negative ? -Math.abs(n) : n;
   }
 
   function parseBrDate(val) {
@@ -345,7 +373,7 @@ window.AppCore = (() => {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cotArr), 'Cotacoes');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([state.metaFaculdade]), 'MetaFaculdade');
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIso();
     XLSX.writeFile(wb, `backup_patrimonial_completo_${today}.xlsx`);
   }
 
@@ -366,6 +394,8 @@ window.AppCore = (() => {
     safeStorageSet,
     safeStorageRemove,
     generateId,
+    toLocalIso,
+    todayIso,
     escapeHtmlAttr,
     parseBrNumber,
     parseBrDate,
